@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads.
+
+- Alternating row tint and hover highlight across Coolifybrücke's tables (Apps, Services and
+  databases, Pipelines, Latest deploys, deployment History, Quick actions and the bulk redeploy
+  confirm list). Uses translucent theme-safe CSS (`color-mix` with `--ui-text-primary`) so rows
+  scan cleanly in both dark and light themes without disturbing status dots or coloured action
+  buttons; per-environment groups and filtered results re-index cleanly.
+
 ## 0.3.0
 
 Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads.

@@ -47,7 +47,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'coolifybruecke'
 // This half's version; equal to plugin.yaml's (a test checks). GET /setup names the Hermes half's.
-const VERSION = '0.3.0'
+const VERSION = '0.3.1'
 const PATH = '/coolifybruecke'
 const TAG = '[' + ID + ']'
 const SESSION_TITLE = 'Coolifybrücke'
@@ -252,6 +252,38 @@ const S = {
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   hair: { borderTop: '1px solid ' + T.strokeSoft },
   box: { border: '1px solid ' + T.strokeSoft, borderRadius: 6, padding: '8px 10px' }
+}
+
+const ROW_STRIPE = tint(T.primary, 4)
+const ROW_HOVER = tint(T.primary, 9)
+
+// Alternating row tint and hover highlight for tabular lists. Inline styles cannot reach :hover,
+// so the rules live in one scoped stylesheet added on register and removed on dispose.
+const SHEET = [
+  '.cc-row{transition:background-color 80ms ease}',
+  '.cc-row.cc-row-alt{background-color:' + ROW_STRIPE + '}',
+  '.cc-row:hover:not(:has(.cc-row:hover)){background-color:' + ROW_HOVER + '}'
+].join('\n')
+
+function rowAttrs(index) {
+  const odd = index % 2 === 1
+  return {
+    className: odd ? 'cc-row cc-row-alt' : 'cc-row',
+    'data-cc-row': odd ? 'odd' : 'even'
+  }
+}
+
+function addSheet(ctx) {
+  if (typeof document === 'undefined' || !document.head) return
+  const existing = typeof document.head.querySelector === 'function'
+    ? document.head.querySelector('style[data-plugin="' + ID + '"]')
+    : null
+  if (existing) existing.remove()
+  const node = document.createElement('style')
+  node.setAttribute('data-plugin', ID)
+  node.textContent = SHEET
+  document.head.appendChild(node)
+  if (ctx && typeof ctx.onDispose === 'function') ctx.onDispose(() => node.remove())
 }
 
 // Server messages quote rights in Markdown backticks; the page shows them as plain text.
@@ -870,18 +902,18 @@ function ActionConfirm() {
       : data && data.bulk
       ? el(
           'div',
-          { 'data-cc-bulk': data.bulk.length, style: S.col(6) },
-          ...data.bulk.map(p =>
+          { 'data-cc-bulk': data.bulk.length, style: S.col(0) },
+          ...data.bulk.map((p, index) =>
             el(
               'div',
-              { key: p.target.uuid, style: S.row(8) },
+              { ...rowAttrs(index), key: p.target.uuid, 'data-cc-bulk-row': p.target.uuid, style: { ...S.row(8), padding: '5px 8px', ...S.hair } },
               el(StatusDot, { tone: protectedEnv(p.target.environment) ? 'bad' : 'muted' }),
               el('span', { style: S.strong }, p.target.name),
               el(Badge, { size: 'xs', variant: protectedEnv(p.target.environment) ? 'destructive' : 'outline' }, p.target.environment || 'unknown'),
               el(Small, {}, p.target.server || '')
             )
           ),
-          data.bulk.some(p => protectedEnv(p.target.environment)) ? el(Note, { tone: 'bad' }, 'This includes a protected environment.') : null
+          data.bulk.some(p => protectedEnv(p.target.environment)) ? el('div', { style: { marginTop: 6 } }, el(Note, { tone: 'bad' }, 'This includes a protected environment.')) : null
         )
       : el(
           'div',
@@ -1615,7 +1647,7 @@ function RollbackButton({ resource, row, rights }) {
   })
 }
 
-function LatestRow({ d, rights, fleet, open, onDiagnose }) {
+function LatestRow({ index = 0, d, rights, fleet, open, onDiagnose }) {
   const r = d.resource
   const row = fleet[d.resource_uuid]
   const failedNow = d.status === 'failed' && !d.superseded
@@ -1624,7 +1656,7 @@ function LatestRow({ d, rights, fleet, open, onDiagnose }) {
   const canCancel = running && r && rights.allows('cancel', r)
   return el(
     'div',
-    { 'data-cc-deploy': d.uuid, style: { ...S.col(6), padding: '6px 0', ...S.hair, opacity: d.superseded ? 0.55 : 1 } },
+    { ...rowAttrs(index), 'data-cc-deploy': d.uuid, style: { ...S.col(6), padding: '6px 8px', ...S.hair, opacity: d.superseded ? 0.55 : 1 } },
     el(
       'div',
       { style: { ...S.row(8), flexWrap: 'wrap' } },
@@ -1668,9 +1700,10 @@ function DeploymentsWidget({ widget }) {
   return el(
     'div',
     { style: { ...S.col(0), maxHeight: widget.size === 'l' ? 560 : 380, overflowY: 'auto' } },
-    ...rows.map(d =>
+    ...rows.map((d, index) =>
       el(LatestRow, {
         key: d.uuid,
+        index,
         d,
         fleet,
         open: Boolean(selected && selected.uuid === d.uuid),
@@ -1714,11 +1747,11 @@ function HistoryRows({ resource }) {
   if (!rows.length) return el(Small, {}, history.data && history.data.note ? history.data.note : 'No deployments recorded.')
   return el(
     'div',
-    { style: S.col(4) },
-    ...rows.slice(0, 6).map(d =>
+    { style: S.col(0) },
+    ...rows.slice(0, 6).map((d, index) =>
       el(
         'div',
-        { key: d.uuid, style: S.row(8) },
+        { ...rowAttrs(index), key: d.uuid, 'data-cc-history': d.uuid, style: { ...S.row(8), padding: '4px 8px', ...S.hair } },
         el(StatusDot, { tone: deploymentTone(d.status) }),
         el(Small, { style: { ...S.mono, color: T.secondary } }, shortSha(d.commit) || '?'),
         el(Small, { style: { ...S.ellipsis, flex: 1 } }, firstLine(d.commit_message) || d.status),
@@ -1738,7 +1771,7 @@ function SignalBadges({ items }) {
   )
 }
 
-function AppRow({ resource, row, items, rowActions, rights, locked, showEnvKeys, showServer }) {
+function AppRow({ index = 0, resource, row, items, rowActions, rights, locked, showEnvKeys, showServer }) {
   const open = useValue($openApp)
   const isOpen = Boolean(open && open.uuid === resource.uuid)
   const ref = useRef(null)
@@ -1763,7 +1796,7 @@ function AppRow({ resource, row, items, rowActions, rights, locked, showEnvKeys,
   const deployed = row && row.last_good // what runs: the last finished deploy (none known: no commit shown)
   return el(
     'div',
-    { 'data-cc-app': resource.uuid, ref, style: { ...S.col(6), padding: '6px 0', ...S.hair } },
+    { ...rowAttrs(index), 'data-cc-app': resource.uuid, ref, style: { ...S.col(6), padding: '6px 8px', ...S.hair } },
     el(
       'div',
       { style: { ...S.row(8), flexWrap: 'wrap' } },
@@ -1813,11 +1846,11 @@ function pairsOf(apps) {
   })
 }
 
-function PairLine({ apps, fleet, rights, caps }) {
+function PairLine({ index = 0, apps, fleet, rights, caps }) {
   const order = apps.slice().sort((a, b) => isProtected(caps, a.environment) - isProtected(caps, b.environment) || String(a.environment).localeCompare(String(b.environment)))
   return el(
     'div',
-    { 'data-cc-pair': order.map(r => r.uuid).join(','), style: { ...S.row(10), flexWrap: 'wrap', padding: '4px 0', ...S.hair } },
+    { ...rowAttrs(index), 'data-cc-pair': order.map(r => r.uuid).join(','), style: { ...S.row(10), flexWrap: 'wrap', padding: '4px 8px', ...S.hair } },
     el('span', { style: { ...S.strong, minWidth: 160 } }, String(order[0].git_repository).replace(/^.*[/:]([^/]+\/[^/]+?)(\.git)?$/, '$1')),
     ...order.map((r, i) => {
       const row = fleet[r.uuid] || {}
@@ -1882,7 +1915,7 @@ function ResourcesWidget({ widget }) {
   const groups = (props.environment ? [props.environment] : envs).map(e => ({ env: e, list: apps.filter(r => r.environment === e) })).filter(g => g.list.length)
   const known = r => Boolean(fleet[r.uuid] && fleet[r.uuid].last_good && fleet[r.uuid].last_good.commit && fleet[r.uuid].last_good.commit !== 'HEAD')
   const pairs = props.pairs !== false && !props.environment && !focus && !server ? pairsOf(all).filter(list => list.every(known)) : []
-  const row = r => el(AppRow, { key: r.uuid, resource: r, row: fleet[r.uuid], items: items.get(r.uuid), rowActions: props.row_actions, rights, locked: isProtected(caps, r.environment), showEnvKeys: props.show_env_keys, showServer: multi && !server })
+  const row = (r, index) => el(AppRow, { key: r.uuid, index, resource: r, row: fleet[r.uuid], items: items.get(r.uuid), rowActions: props.row_actions, rights, locked: isProtected(caps, r.environment), showEnvKeys: props.show_env_keys, showServer: multi && !server })
   const filteredOn = [props.project, props.environment, props.server].filter(Boolean).join(' / ')
   return el(
     'div',
@@ -1904,17 +1937,17 @@ function ResourcesWidget({ widget }) {
     (props.row_actions || []).length && !rights.canAct && rights.loaded ? el(Small, {}, 'No action buttons: ' + (rights.reason || 'needs `deploy`') + '.') : null,
     unknown ? el('span', { 'data-cc-unknown-server': String(unknown), style: S.small }, unknown + (unknown === 1 ? ' resource' : ' resources') + ' with unknown server hidden.') : null,
     pairs.length && !query && !env
-      ? el('div', { style: S.col(0) }, el('span', { style: { ...S.label, padding: '4px 0' } }, 'Pipelines'), ...pairs.map(list => el(PairLine, { key: list.map(r => r.uuid).join(), apps: list, caps, fleet, rights })))
+      ? el('div', { style: S.col(0) }, el('span', { style: { ...S.label, padding: '4px 8px' } }, 'Pipelines'), ...pairs.map((list, index) => el(PairLine, { key: list.map(r => r.uuid).join(), index, apps: list, caps, fleet, rights })))
       : null,
     shown.length
       ? el(
           'div',
           { style: { ...S.col(0), maxHeight: widget.size === 'l' ? 640 : 380, overflowY: 'auto' } },
           ...groups.flatMap(g => [
-            el('div', { key: 'g-' + g.env, style: { ...S.label, padding: '8px 0 2px' } }, g.env + (isProtected(caps, g.env) ? ' · protected' : '') + ' · ' + g.list.length),
+            el('div', { key: 'g-' + g.env, style: { ...S.label, padding: '8px 8px 2px' } }, g.env + (isProtected(caps, g.env) ? ' · protected' : '') + ' · ' + g.list.length),
             ...g.list.map(row)
           ]),
-          others.length ? el('div', { key: 'g-other', style: { ...S.label, padding: '8px 0 2px' } }, 'Services and databases · ' + others.length) : null,
+          others.length ? el('div', { key: 'g-other', style: { ...S.label, padding: '8px 8px 2px' } }, 'Services and databases · ' + others.length) : null,
           ...others.map(row)
         )
       : el(EmptyState, {
@@ -2125,7 +2158,7 @@ function QuickActionsWidget({ widget }) {
   const resources = (snap.data && snap.data.resources) || []
   return el(
     'div',
-    { style: S.col(6) },
+    { style: S.col(0) },
     ...buttons.map((button, i) => {
       const r = resources.find(x => x.uuid === button.target) || resources.find(x => String(x.name).toLowerCase() === String(button.target).toLowerCase())
       const spec = rights.specs.get(button.kind)
@@ -2133,7 +2166,7 @@ function QuickActionsWidget({ widget }) {
       const allowed = r ? rights.allows(button.kind, r) : false
       return el(
         'div',
-        { key: i, style: S.row(8) },
+        { ...rowAttrs(i), key: i, 'data-cc-quick-action': String(i), style: { ...S.row(8), padding: '6px 8px', ...S.hair } },
         r ? el(StatusDot, { tone: resourceTone(r.status), title: r.status }) : el(StatusDot, { tone: 'muted' }),
         el('div', { style: { ...S.col(0), flex: 1 } }, el('span', { style: { ...S.strong, ...S.ellipsis } }, label), el(Small, { style: S.ellipsis }, r ? r.project + ' / ' + r.environment + ' · ' + r.status : snap.isLoading ? 'loading' : 'not in the snapshot: ' + button.target)),
         allowed || (!r && !snap.isLoading)
@@ -3216,6 +3249,7 @@ export default {
   defaultEnabled: false,
   register(ctx) {
     pluginCtx = ctx
+    addSheet(ctx)
     ctx.register({ id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(PluginPage, {}) })
     // The sidebar row: brand, show switch and position from this Desktop's storage (default 54,
     // below Kanban at 50).
