@@ -10,7 +10,7 @@ Calls for a cold snapshot (one team-wide reader, P servers with metrics on, J pr
     GET /servers per token (scope signal and server list)
     GET /applications, /services, /databases, /deployments (the running queue), /projects
     GET /projects/{uuid} per project (environment names; resources carry only an environment id)
-    MCP get_server_metrics per server with Sentinel metrics on
+    MCP get_server_metrics per server with Sentinel and Metrics on
     MCP list_deployments status=finished and status=failed (the team's newest 100 of each)
 
 All of them run in parallel. A rebuild that follows an expired snapshot starts the metrics calls
@@ -53,14 +53,16 @@ from typing import Any, Callable, Optional
 
 try:
     from . import fleet as fleet_mod
-    from .capabilities import (OVERVIEW_HINT, Connection, Role, TokenSlot)
+    from .capabilities import (OVERVIEW_HINT, Connection, Role, TokenSlot, metrics_off,
+                               sends_metrics)
     from .coolify_client import (CoolifyClient, CoolifyError, ErrorKind, HttpResponse, LimitWatch,
                                  Transport, fingerprint, urllib_transport)
     from .redact import COMMIT_NOTE, commit_subject
     from .references import find_server
 except ImportError:  # loaded as a top-level module (tests, scripts)
     import fleet as fleet_mod  # type: ignore
-    from capabilities import OVERVIEW_HINT, Connection, Role, TokenSlot  # type: ignore
+    from capabilities import (OVERVIEW_HINT, Connection, Role, TokenSlot, metrics_off,  # type: ignore
+                              sends_metrics)
     from coolify_client import (CoolifyClient, CoolifyError, ErrorKind, HttpResponse,  # type: ignore
                                 LimitWatch, Transport, fingerprint, urllib_transport)
     from redact import COMMIT_NOTE, commit_subject  # type: ignore
@@ -111,6 +113,7 @@ class ServerState:
     reachable: Optional[bool]
     usable: Optional[bool]
     metrics_enabled: Optional[bool]
+    sentinel_enabled: Optional[bool] = None  # None: Coolify did not say
     metrics: Optional[dict] = None   # {"current": {...}, "series": {name: [[ms, value], ...]}}
     metrics_note: Optional[str] = None  # why metrics are missing
 
@@ -145,6 +148,9 @@ class Snapshot:
     latest_deployments: Optional[list[Deployment]] = None        # every environment, newest first; None: unknown
     fleet: dict[str, dict] = field(default_factory=dict)         # application uuid -> FleetRow
     histories: dict[str, dict] = field(default_factory=dict)     # app uuid -> {key, epoch, rows}: REST reads kept
+    # What this read could not check: {source, what, error}. `error` None: not failed, its turn comes with
+    # one of the next reads. An empty list or a missing row says nothing about a source named here.
+    unchecked: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -236,6 +242,26 @@ def mcp_tool(client: CoolifyClient, name: str, arguments: dict[str, Any]) -> Any
                            path=f"/mcp {name}") from None
 
 
+def _listed(payload: Any, path: str) -> list:
+    """The list Coolify answered; anything else is a failed read, not an empty list."""
+    if not isinstance(payload, list):
+        raise CoolifyError(ErrorKind.SERVER, "the answer is no list", method="GET", path=path)
+    return payload
+
+
+def _deploy_list(client: CoolifyClient, status: str, rows: int) -> dict:
+    """The team's newest deployments with this status; an answer without a list of rows is a failed read."""
+    payload = mcp_tool(client, "list_deployments", {"status": status, "per_page": rows})
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise CoolifyError(ErrorKind.SERVER, "the answer has no list of deployments", method="POST",
+                           path="/mcp list_deployments")
+    return payload
+
+
+def _why(error: CoolifyError) -> str:
+    return (f"{error.method} {error.path}: " if error.path else "") + error.message[:200]
+
+
 def _deployment_url(base_url: str, raw: Any) -> Optional[str]:
     """Coolify's link to a deployment: a path on the instance, or a full http(s) URL. Any other
     scheme (javascript:, data:) is dropped, because the page opens this link on a click."""
@@ -280,9 +306,8 @@ class _View:
 def _look(slot: TokenSlot, base_url: str, transport: Transport, timeout: float) -> _View:
     client = CoolifyClient(base_url, slot.token, timeout=timeout, transport=transport)
     try:
-        servers = client.get("/servers")
-        return _View(slot, client, "ok", scoped=False,
-                     servers=[s for s in servers if isinstance(s, dict)] if isinstance(servers, list) else [])
+        servers = _listed(client.get("/servers"), "/servers")
+        return _View(slot, client, "ok", scoped=False, servers=[s for s in servers if isinstance(s, dict)])
     except CoolifyError as error:
         if error.kind is ErrorKind.SCOPED_REFUSED:
             return _View(slot, client, "ok", scoped=True)
@@ -294,7 +319,7 @@ def _look(slot: TokenSlot, base_url: str, transport: Transport, timeout: float) 
             raise error  # no token can read until the limit resets; say that, not "no reader"
         if error.kind is ErrorKind.FORBIDDEN and error.ability == "read":
             return _View(slot, client, "no_read", detail=error.message)
-        return _View(slot, client, "ok", scoped=None, detail=str(error))
+        return _View(slot, client, "ok", scoped=None, detail=_why(error))
 
 
 def _role_rank(view: _View) -> int:
@@ -340,24 +365,30 @@ def _no_reader_message(views: list[_View]) -> str:
 
 # --- building ----------------------------------------------------------------------------------
 
-def _environment_map(client: CoolifyClient) -> dict[int, tuple[str, str]]:
-    """environment id -> (project name, environment name), from /projects and one detail each."""
-    projects = client.get("/projects")
-    projects = [p for p in projects if isinstance(p, dict)] if isinstance(projects, list) else []
+def _environment_map(client: CoolifyClient) -> tuple[dict[int, tuple[str, str]], Optional[CoolifyError]]:
+    """environment id -> (project name, environment name), from /projects and one detail each, and the
+    first read that failed: the names of the other projects still count."""
+    failed: list[CoolifyError] = []
+    try:
+        projects = [p for p in _listed(client.get("/projects"), "/projects") if isinstance(p, dict)]
+    except CoolifyError as error:
+        return {}, error
 
     def detail(project: dict) -> list[tuple[int, tuple[str, str]]]:
         name = str(project.get("name", ""))
         try:
-            data = client.get(f"/projects/{project.get('uuid')}")
-        except CoolifyError:
+            path = f"/projects/{project.get('uuid')}"
+            data = client.get(path)
+            envs = _listed(data.get("environments") if isinstance(data, dict) else data, path)
+        except CoolifyError as error:
+            failed.append(error)
             return []
-        envs = data.get("environments") if isinstance(data, dict) else None
-        return [(int(e["id"]), (name, str(e.get("name", "")))) for e in envs or []
+        return [(int(e["id"]), (name, str(e.get("name", "")))) for e in envs
                 if isinstance(e, dict) and isinstance(e.get("id"), int)]
 
     with ThreadPoolExecutor(max_workers=PROJECT_WORKERS) as pool:
         pairs = [pair for chunk in pool.map(detail, projects) for pair in chunk]
-    return dict(pairs)
+    return dict(pairs), failed[0] if failed else None
 
 
 def _fqdn(kind: str, row: dict) -> Optional[str]:
@@ -445,7 +476,7 @@ class ReadHint:
 def hint_from(snapshot: Optional[dict]) -> Optional[ReadHint]:
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("source"), dict):
         return None
-    servers = [s for s in snapshot.get("servers") or [] if isinstance(s, dict) and s.get("metrics_enabled")]
+    servers = [s for s in snapshot.get("servers") or [] if isinstance(s, dict) and sends_metrics(s)]
     metrics = {str(s.get("uuid")): s["metrics"] for s in servers if isinstance(s.get("metrics"), dict)}
     envs: dict[int, tuple[str, str]] = {}
     for key, pair in (snapshot.get("environments") or {}).items():
@@ -499,12 +530,12 @@ def _reads(pool: ThreadPoolExecutor, client: CoolifyClient, list_rows: int,
     get = client.get
     rows = max(1, min(100, list_rows))
     jobs: dict[str, Callable[[], Any]] = {
-        "applications": (lambda: applications) if applications is not None else (lambda: get("/applications")),
-        "services": lambda: get("/services"),
-        "databases": lambda: get("/databases"),
-        "running": lambda: get("/deployments"),
-        "finished": lambda: mcp_tool(client, "list_deployments", {"status": "finished", "per_page": rows}),
-        "failed": lambda: mcp_tool(client, "list_deployments", {"status": "failed", "per_page": rows}),
+        "applications": (lambda: applications) if applications is not None else (lambda: _listed(get("/applications"), "/applications")),
+        "services": lambda: _listed(get("/services"), "/services"),
+        "databases": lambda: _listed(get("/databases"), "/databases"),
+        "running": lambda: _listed(get("/deployments"), "/deployments"),
+        "finished": lambda: _deploy_list(client, "finished", rows),
+        "failed": lambda: _deploy_list(client, "failed", rows),
     }
     if read_environments:
         jobs["environments"] = lambda: _environment_map(client)
@@ -520,17 +551,46 @@ def _history_rows(client: CoolifyClient, uuids: list[str], failures: dict, take:
 
     def one(uuid: str) -> tuple[str, Optional[list[dict]]]:
         try:
-            payload = client.get(f"/deployments/applications/{uuid}", {"skip": 0, "take": take})
+            path = f"/deployments/applications/{uuid}"
+            payload = client.get(path, {"skip": 0, "take": take})
+            rows = _listed(payload.get("deployments") if isinstance(payload, dict) else payload, path)
         except CoolifyError as error:
             failures[f"history:{uuid}"] = error
             return uuid, None
-        rows = payload.get("deployments") if isinstance(payload, dict) else payload
         keep = ("deployment_uuid", "status", "commit", "commit_message", "created_at", "finished_at",
                 "server_name", "is_webhook", "is_api", "is_mcp")
-        return uuid, [{k: r.get(k) for k in keep} for r in rows or [] if isinstance(r, dict)]
+        return uuid, [{k: r.get(k) for k in keep} for r in rows if isinstance(r, dict)]
 
     with ThreadPoolExecutor(max_workers=min(8, len(uuids))) as pool:
         return {uuid: rows for uuid, rows in pool.map(one, uuids) if rows is not None}
+
+
+# What each list failing in this build leaves unchecked, in the user's words.
+_LIST_WORDS = (("applications", "apps"), ("services", "services"), ("databases", "databases"),
+               ("running", "running deploys"), ("environments", "project and environment names"))
+_TOKEN_WORDS = {"unauthorized": "Coolify rejected it (401)", "no_read": "it lacks the `read` right"}
+
+
+def _unchecked(reader: _View, views: list[_View], failures: dict[str, CoolifyError], servers: list[ServerState],
+               unread_apps: list[str], mcp_error: Optional[CoolifyError], mcp_off: bool) -> list[dict]:
+    out = [{"source": source, "what": what, "error": _why(failures[source])}
+           for source, what in _LIST_WORDS if source in failures]
+    if unread_apps:
+        error = next((failures[f"history:{u}"] for u in unread_apps if f"history:{u}" in failures),
+                     None if mcp_off else mcp_error)
+        out.append({"source": "deployments", "what": f"the last deploy of {len(unread_apps)} "
+                    f"app{'' if len(unread_apps) == 1 else 's'}", "error": _why(error) if error else None})
+    if reader.scoped is None:
+        out.append({"source": "servers", "what": "servers", "error": reader.detail})
+    blind = [s for s in servers if sends_metrics(vars(s)) and not s.metrics]
+    if blind and not mcp_off:
+        out.append({"source": "server_stats", "what": "server stats of " + ", ".join(s.name for s in blind),
+                    "error": blind[0].metrics_note})
+    if reader.scoped is not False:  # another token may see more than the one that read
+        out += [{"source": "token", "what": f"what the {v.slot.role.word} sees",
+                 "error": _TOKEN_WORDS.get(v.state, v.detail)}
+                for v in views if v is not reader and (v.state != "ok" or v.scoped is None)]
+    return out
 
 
 def build_snapshot(connection: Connection, *, transport: Transport = urllib_transport,
@@ -556,13 +616,15 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
         for row in reader.servers or []:
             settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
             servers.append(ServerState(str(row.get("uuid", "")), str(row.get("name", "")), row.get("is_reachable"),
-                                       row.get("is_usable"), settings.get("is_metrics_enabled")))
-        metrics.start(s.uuid for s in servers if s.metrics_enabled)
+                                       row.get("is_usable"), settings.get("is_metrics_enabled"),
+                                       settings.get("is_sentinel_enabled")))
+        metrics.start(s.uuid for s in servers if sends_metrics(vars(s)))
         for server in servers:
-            if server.metrics_enabled:
+            off = metrics_off(vars(server))
+            if off:
+                server.metrics_note = f"No metrics: {off[0]} for this server (Coolify: Servers, {server.name}, {off[1]})."
+            elif server.metrics_enabled:
                 server.metrics, server.metrics_note = metrics.get(server.uuid)
-            elif server.metrics_enabled is False:
-                server.metrics_note = "Sentinel metrics are off on this server (Coolify: server → Sentinel → Metrics)"
         results: dict[str, Any] = {}
         failures: dict[str, CoolifyError] = {}
         for name, future in futures.items():
@@ -571,18 +633,18 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
             except CoolifyError as error:
                 failures[name] = error
 
-    rows = {kind: results.get(plural) if isinstance(results.get(plural), list) else []
+    rows = {kind: results.get(plural) or []
             for kind, plural in zip(KINDS, ("applications", "services", "databases"))}
     envs_epoch = hint.environments_epoch if known_envs is not None and hint is not None else None
     if known_envs is not None and environment_ids(rows) - set(known_envs):
         known_envs = None  # a resource in an environment the stored names do not know: read them again
-        try:
-            results["environments"] = _environment_map(reader.client)
-        except CoolifyError as error:
-            failures["environments"] = error
+        results["environments"] = _environment_map(reader.client)
     if known_envs is not None:
-        results["environments"] = known_envs
+        env_map = known_envs
     else:
+        env_map, env_error = results["environments"]
+        if env_error is not None:
+            failures["environments"] = env_error
         envs_epoch = time.time() if "environments" not in failures else None
     watch.raise_if_limited()
 
@@ -591,11 +653,15 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
     if reader.scoped:
         limits.append("No server data or stats: scoped tokens cannot read servers. To unlock: " + OVERVIEW_HINT)
     elif reader.scoped is None:
-        limits.append(f"No server data: GET /servers failed ({reader.detail})")
+        errors.append(f"servers: {reader.detail}")
+    # A refusal or a missing endpoint is how this instance is set up; anything else failed this time.
+    mcp_error = failures.get("finished") or failures.get("failed")
+    mcp_off = mcp_error is not None and mcp_error.kind not in (ErrorKind.SERVER, ErrorKind.UNREACHABLE)
+    if mcp_error is not None and not mcp_off:
+        errors.append(f"deployments: {_why(mcp_error)}")
     for name, error in failures.items():
-        if name not in ("finished", "failed") and not name.startswith("history:"):
-            errors.append(f"{name}: {error}")
-    env_map = results.get("environments") or {}
+        if name not in ("finished", "failed"):
+            errors.append(f"{name}: {_why(error)}")
     resources = _resources(rows, env_map)
     uuid_by_name = {r.name: r.uuid for r in resources if r.kind == "application"}
 
@@ -606,8 +672,7 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
         d.resource_name = name_by_uuid.get(d.resource_uuid or "", d.resource_name)
         return d
 
-    running_rows = [r for r in (results.get("running") if isinstance(results.get("running"), list) else [])
-                    if isinstance(r, dict)]
+    running_rows = [r for r in results.get("running") or [] if isinstance(r, dict)]
     for r in running_rows:  # the queue's rows may name the app only
         if not r.get("application_uuid") and uuid_by_name.get(str(r.get("application_name"))):
             r["application_uuid"] = uuid_by_name[str(r.get("application_name"))]
@@ -619,7 +684,7 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
         if status in failures:
             continue
         payload = results.get(status)
-        rows_listed = [r for r in (payload.get("data") if isinstance(payload, dict) else None) or [] if isinstance(r, dict)]
+        rows_listed = [r for r in payload["data"] if isinstance(r, dict)]
         listed[status] = rows_listed
         windows[status] = fleet_mod.window_of(payload, rows_listed)
     app_uuids = [r.uuid for r in resources if r.kind == "application"]
@@ -652,9 +717,9 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
         fleet = {u: row.to_dict() for u, row in fleet_mod.build_fleet(
             app_uuids, rows_all, finished=windows["finished"], failed=windows["failed"],
             histories={u: h["rows"] for u, h in histories.items() if u in edge}).items()}
-        for uuid in edge:
-            if uuid not in histories:
-                fleet[uuid]["state"] = "unknown"  # past the window and not read yet this build
+        unread_apps = [u for u in edge if u not in histories]
+        for uuid in unread_apps:
+            fleet[uuid]["state"] = "unknown"  # past the window and not read yet this build
         # Roll back to last good: a failing app whose last finished deploy is older than the
         # finished list gets one history read (GOOD_TAKE rows), kept until it deploys again.
         lost = [u for u, row in fleet.items() if row.get("state") == "failing" and not row.get("last_good")]
@@ -691,11 +756,10 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
                 break
     else:
         # Without Coolify's MCP server: REST history per application on a slow cadence.
-        error = failures.get("finished") or failures.get("failed")
-        if error is not None and error.kind is ErrorKind.RATE_LIMITED:
-            raise error
+        if mcp_error is not None and mcp_error.kind is ErrorKind.RATE_LIMITED:
+            raise mcp_error
         limits.append("Failing apps and the latest deploys need Coolify's MCP server (Coolify: Settings, "
-                      f"Advanced, API and MCP); it answered {error.kind.value if error else '?'}. Coolifybrücke "
+                      f"Advanced, API and MCP); it answered {mcp_error.kind.value if mcp_error else '?'}. Coolifybrücke "
                       f"reads each app's history instead, every {int(FALLBACK_TTL_S // 60)} minutes.")
         now = time.time()
         for uuid in app_uuids:
@@ -708,6 +772,7 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
         history_reads += len(stale)
         for uuid, rows_read in _history_rows(reader.client, stale, failures).items():
             histories[uuid] = {"key": "rest", "epoch": round(now, 1), "rows": rows_read}
+        unread_apps = [u for u in app_uuids if u not in histories]
         complete = fleet_mod.ListWindow(True)
         for uuid in app_uuids:
             if uuid in histories:
@@ -730,16 +795,15 @@ def build_snapshot(connection: Connection, *, transport: Transport = urllib_tran
     source = {"role": reader.slot.role.value, "setting": reader.slot.setting,
               "fingerprint": fingerprint(reader.slot.token),
               "scope": {True: "scoped", False: "team-wide", None: "unknown"}[reader.scoped]}
-    skipped = [f"the {v.slot.role.word} ({v.slot.setting}): {v.state}" for v in views
-               if v.state != "ok"]
-    if skipped:
-        errors.append("not used: " + "; ".join(skipped))
+    errors += [f"token: the {v.slot.role.word} ({v.slot.setting}) was not used: {_TOKEN_WORDS.get(v.state, v.detail)}"
+               for v in views if v.state != "ok" and not (v.state == "no_read" and reader.scoped is False)]
     stats["environments"] = "reused" if known_envs is not None else "read"
     stats["history_reads"] = history_reads
     return Snapshot(servers, resources, {"running": running}, _now(),
                     source, limits, errors, stats,
                     {str(k): list(v) for k, v in env_map.items()}, envs_epoch,
-                    latest, fleet, histories)
+                    latest, fleet, histories,
+                    _unchecked(reader, views, failures, servers, unread_apps, mcp_error, mcp_off))
 
 
 # --- cache -------------------------------------------------------------------------------------
@@ -1153,11 +1217,17 @@ def render_overview(snap: dict, *, project: Optional[str] = None, environment: O
             return a["server_uuid"] == target.uuid
         return True
 
+    unchecked = snap.get("unchecked") or []
     items = [a for a in (attention if attention is not None else snap.get("attention") or []) if kept_item(a)]
     if items:
         top = head + [f"NEEDS YOU ({len(items)}), worst first:"] + [_attention_line(a, by_uuid) for a in items]
     else:
-        top = head + ["NEEDS YOU: nothing. No app is failing, no server is down."]
+        top = head + ["NEEDS YOU: nothing found, but not everything could be checked." if unchecked else
+                      "NEEDS YOU: nothing. No app this token sees is failing." if fleet_mod.limited(snap) else
+                      "NEEDS YOU: nothing. No app is failing" + (", no server is down." if snap.get("servers") else ".")]
+    if unchecked:
+        top += ["COULD NOT CHECK (say so; do not call these fine):"]
+        top += [f"- {u['what']}: {u.get('error') or 'not read yet, ask again in a few minutes'}" for u in unchecked]
 
     tail = []
     if snap.get("limits"):

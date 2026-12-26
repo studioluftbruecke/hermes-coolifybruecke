@@ -4,9 +4,12 @@
 // Covers alternating zebra row striping and hover highlight styling across every tabular row list
 // in Coolifybrücke (Apps, Services & Databases, Pipelines, Deployments, History, Quick actions,
 // and Bulk confirm) plus stylesheet registration/disposal.
+import fs from 'node:fs'
 import * as h from './harness.mjs'
 import plugin from './plugin.mjs'
 
+// What GET /actions answers: actions.catalog(), written here by the Python test.
+const CATALOG = JSON.parse(fs.readFileSync(new URL('./actions.json', import.meta.url), 'utf8'))
 const iso = ago => new Date(Date.now() - ago).toISOString()
 
 const FIX = {
@@ -18,14 +21,7 @@ const FIX = {
   },
   actions: {
     ok: true,
-    actions: [
-      { kind: 'deploy', label: 'Deploy', target_kinds: ['application'] },
-      { kind: 'restart', label: 'Restart', target_kinds: ['application', 'service', 'database'] },
-      { kind: 'start', label: 'Start', target_kinds: ['application'] },
-      { kind: 'stop', label: 'Stop', target_kinds: ['application'] },
-      { kind: 'cancel', label: 'Cancel', target_kinds: ['application'] },
-      { kind: 'rollback', label: 'Roll back', target_kinds: ['application'] }
-    ],
+    actions: CATALOG,
     action_token: { role: 'api', setting: 'COOLIFYBRUECKE_TOKEN', deploy: true }
   }
 }
@@ -126,7 +122,46 @@ const alternates = list => list.length > 0 && list.every((r, i) => (
   r.hasAlt === (i % 2 === 1)
 ))
 
+// Headings and rows in page order, with the line above each: the look a user takes for "belongs to".
+const outline = () => h.all(n => n.props.role === 'heading' || n.props['data-cc-row'] !== undefined).map(n => ({
+  heading: n.props.role === 'heading' ? h.text(n) : null,
+  level: n.props['aria-level'],
+  title: n.props.title,
+  lineAbove: Boolean(n.props.style.borderTop),
+  spaceAbove: n.props.style.marginTop || 0,
+  uuid: n.props['data-cc-app'] || n.props['data-cc-pair']
+}))
+
 const cases = {
+  async group_headers() {
+    boot({
+      resources: [
+        res('d1', 'docs', 'application', 'development'), res('s1', 'api', 'application', 'staging'), res('s2', 'web', 'application', 'staging'),
+        res('p1', 'web-live', 'application', 'production'), res('v1', 'wiki', 'service', 'staging'), res('v2', 'pg', 'database', 'staging')
+      ]
+    })
+    await h.settle()
+    const seen = outline()
+    const heads = seen.filter(n => n.heading)
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    const ok = same(heads.map(n => n.heading), ['production · protected · 1 app', 'development · 1 app', 'staging · 2 apps', 'Services and databases · 2 resources']) &&
+      same(heads.map(n => n.title), ['Coolify environment: production (1 app, protected)', 'Coolify environment: development (1 app)', 'Coolify environment: staging (2 apps)', 'Coolify services and databases (2 resources)']) &&
+      same(heads.map(n => n.lineAbove), [false, true, true, true]) && heads.slice(1).every(n => n.spaceAbove >= 8) && heads.every(n => n.level === 3) &&
+      seen.every((n, i) => n.heading || n.lineAbove === !seen[i - 1].heading)
+    return { ok, seen }
+  },
+  async pipelines_header() {
+    const pair = { git_repository: 'acme/shop' }
+    boot({
+      resources: [res('a1', 'shop-s', 'application', 'staging', pair), res('a2', 'shop', 'application', 'production', pair)],
+      fleet: { a1: good, a2: good }
+    })
+    await h.settle()
+    const seen = outline()
+    const ok = seen[0].heading === 'Pipelines · 1 repository' && !seen[0].lineAbove && seen[1].uuid === 'a1,a2' && !seen[1].lineAbove &&
+      seen[2].heading === 'production · protected · 1 app' && seen[2].lineAbove
+    return { ok, seen }
+  },
   sheet_registered_and_disposed() {
     const doc = makeFakeDocument()
     globalThis.document = doc

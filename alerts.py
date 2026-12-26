@@ -18,7 +18,9 @@ gone, except while its app is deploying or failing: a redeploy of a failing app 
 yet, and a branch that is ahead stays ahead while the deploy of it fails (the signal itself is
 quiet then, so the page shows one problem per app). A run
 with nothing new prints nothing. Coolify unreachable or a rejected token is an item of its own
-(`coolify_unreachable`); a rate-limited run changes nothing and prints nothing.
+(`coolify_unreachable`); a rate-limited run changes nothing and prints nothing. When one read fails
+and the others answer, what it would have shown stays as it was, and the second such run in a row
+says what could not be checked.
 
 The morning digest is an automation blueprint instead (one model turn per morning): the same list,
 written by the agent from `coolify_overview`.
@@ -32,7 +34,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 STATE_FILE = "alerts-state.json"
 SCRIPT_NAME = "coolifybruecke-alerts.py"
@@ -95,12 +97,14 @@ def save_state(path: Optional[Path], state: Mapping[str, Any]) -> None:
 
 def diff(items: Iterable[Mapping[str, Any]], state: Optional[Mapping[str, Any]], *, key: str,
          held: Iterable[str] = (), confirm: Optional[Mapping[str, int]] = None,
+         unread: Callable[[str], bool] = lambda key: False,
          now: Optional[float] = None) -> tuple[list[dict], list[dict], dict]:
     """(new items, recovered items, next state). `items` are Attention dicts carrying `key`;
     `held` names the app uuids deploying or failing now, whose other open items stay open.
     `confirm` gives a signal the number of runs in a row it must be seen before it is announced,
     and missed before it recovers (a status that flickers, measured: `running:unhealthy` on and off
-    between two runs a few minutes apart); 1 when unset."""
+    between two runs a few minutes apart); 1 when unset. `unread` tells for an attention key whether
+    this run could not check it: its item then stays as it was, neither gone nor counted again."""
     now = time.time() if now is None else now
     confirm = confirm or {}
     needs = lambda item: max(1, int(confirm.get(str(item.get("signal")), 1)))  # noqa: E731
@@ -123,8 +127,14 @@ def diff(items: Iterable[Mapping[str, Any]], state: Optional[Mapping[str, Any]],
         kept[k] = {"signal": a.get("signal"), "severity": a.get("severity"), "title": a.get("title"),
                    "since": a.get("since"), "resource_uuid": a.get("resource_uuid"),
                    "first_seen": round(now, 1), "missed": 0}
+    for k, was in pending_before.items():
+        if k not in current and unread(k):
+            pending[k] = was
     for k, old in before.items():
         if k in current:
+            continue
+        if unread(k):
+            kept[k] = old
             continue
         if old.get("resource_uuid") and old["resource_uuid"] in busy:
             kept[k] = old  # still open: its app is deploying or failing, the outcome decides
@@ -144,10 +154,37 @@ def render(new: list[Mapping[str, Any]], recovered: list[Mapping[str, Any]], *, 
     lines = [f"Coolifybrücke · {host}"]
     for a in new:
         fix = f" → {FIX_WORD.get(str(a['fix']), str(a['fix']))}" if a.get("fix") else ""
-        lines.append(f"{MARK.get(str(a.get('severity')), '·')} {a.get('title')}{fix}")
+        why = f" ({a['detail']})" if a.get("signal") == "unchecked" and a.get("detail") else ""
+        lines.append(f"{MARK.get(str(a.get('severity')), '·')} {a.get('title')}{why}{fix}")
     for a in recovered:
-        lines.append(f"✓ Recovered: {a.get('title')}")
+        if a.get("signal") == "unchecked":
+            lines.append(f"✓ Checked again: {str(a.get('title')).removeprefix(UNCHECKED)}")
+        else:
+            lines.append(f"✓ Recovered: {a.get('title')}")
     return "\n".join(lines) + "\n"
+
+
+UNCHECKED = "Could not check "
+UNCHECKED_CONFIRM = 2  # one failed read is common; two in a row are worth a message
+
+
+def unchecked_items(snapshot: Mapping[str, Any]) -> list[dict]:
+    """The reads that failed in this run. One whose turn has not come yet (no `error`) is no alert."""
+    return [{"key": f"unchecked:{u['source']}", "signal": "unchecked", "severity": "warn",
+             "title": UNCHECKED + u["what"], "detail": u["error"]}
+            for u in snapshot.get("unchecked") or [] if u.get("error")]
+
+
+def out_of_sight_items(hidden: list[Mapping[str, Any]]) -> list[dict]:
+    """One item for the open problems the token in use no longer sees (it was replaced or limited)."""
+    if not hidden:
+        return []
+    titles = [str(a.get("title")) for a in hidden]
+    more = f"; and {len(titles) - 3} more" if len(titles) > 3 else ""
+    return [{"key": "unchecked:sight", "signal": "unchecked", "severity": "warn",
+             "title": f"{UNCHECKED}{len(titles)} open problem{'' if len(titles) == 1 else 's'}",
+             "detail": "the token in use no longer sees " + ("it: " if len(titles) == 1 else "them: ")
+                       + "; ".join(titles[:3]) + more}]
 
 
 def unreachable_item(kind: str, message: str) -> dict:

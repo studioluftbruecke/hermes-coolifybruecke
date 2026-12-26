@@ -21,6 +21,13 @@ PLUGIN_JS = ROOT / "desktop" / "plugin.js"
 IMPORTS = ("@hermes/plugin-sdk", "react", "react/jsx-runtime")
 
 CASES = {
+    "counts_running": "the summary counts the apps that run and names the stopped ones",
+    "counts_stopped": "stopped apps are not called healthy, and the dot is not green",
+    "unread_lists": "the summary, the chip and the empty widgets say what could not be checked, never the all-clear",
+    "unread_beside_a_problem": "a found problem does not hide what could not be checked",
+    "unread_environments": "apps whose environment Coolify did not name are listed under a header that says so",
+    "unread_environments_in_a_pinned_widget": "a widget pinned to an environment says the names could not be checked",
+    "not_read_yet": "a read whose turn has not come yet is named and is no warning",
     "vocabulary": "the classifier sorts every measured status into running, stopped or unknown",
     "buttons_running": "a running row shows Stop and no Start",
     "buttons_stopped": "a stopped row shows Start and no Stop",
@@ -38,7 +45,7 @@ CASES = {
 
 
 @pytest.fixture(scope="module")
-def page_dir(tmp_path_factory):
+def page_dir(tmp_path_factory, actions_json):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not on PATH")
@@ -48,6 +55,7 @@ def page_dir(tmp_path_factory):
         js = js.replace(f"from '{module}'", "from './harness.mjs'")
     work = tmp_path_factory.mktemp("coolify-app-rows")
     (work / "plugin.mjs").write_text(js, encoding="utf-8")
+    (work / "actions.json").write_text(actions_json, encoding="utf-8")
     shutil.copy(HERE / "desktop_page_harness.mjs", work / "harness.mjs")
     shutil.copy(HERE / "desktop_app_rows.mjs", work / "cases.mjs")
     shutil.copy(HERE / "fixtures" / "ss3-live-state.json", work / "ss3-live-state.json")

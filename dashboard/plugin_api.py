@@ -38,6 +38,7 @@ import importlib.util
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -46,7 +47,9 @@ from fastapi.responses import JSONResponse
 
 PLUGIN = "coolifybruecke"
 _HOST_PROCESS_ENV = "HERMES_PLUGIN_HOST_PROCESS"  # set by Hermes in a plugin host process
-_PACKAGE = "hermes_coolifybruecke_dashboard"
+# A new name per import: Hermes imports this file again after an update, and a fixed name would find the
+# old package in sys.modules. The old import keeps its own, so its running requests finish on their code.
+_PACKAGE = f"hermes_coolifybruecke_dashboard_{uuid.uuid4().hex[:8]}"
 
 router = APIRouter()
 
@@ -64,10 +67,7 @@ def _manifest_version() -> str:
 VERSION = _manifest_version()
 
 
-def _plugin():
-    module = sys.modules.get(_PACKAGE)
-    if module is not None:
-        return module
+def _load_package():
     root = Path(__file__).resolve().parents[1]
     spec = importlib.util.spec_from_file_location(_PACKAGE, root / "__init__.py",
                                                   submodule_search_locations=[str(root)])
@@ -75,8 +75,21 @@ def _plugin():
         raise ImportError(f"cannot load the {PLUGIN} package")
     module = importlib.util.module_from_spec(spec)
     sys.modules[_PACKAGE] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(_PACKAGE, None)
+        raise
     return module
+
+
+# At import, not at the first request: an update that does not load fails here, and Hermes then keeps
+# the routes it has.
+_LOADED = _load_package()
+
+
+def _plugin():
+    return _LOADED
 
 
 def _get_setting(key: str, default: Any = None) -> Any:

@@ -338,12 +338,9 @@ def action_view(client: CoolifyClient, *, environments: Optional[Mapping[int, tu
     if environments is not None and ids <= set(environments):
         env_map = dict(environments)
     else:
-        try:
-            env_map = _environment_map(client)
-        except CoolifyError as error:
-            if error.kind is ErrorKind.RATE_LIMITED:
-                raise _rate_limited(error) from None
-            env_map = {}
+        env_map, error = _environment_map(client)
+        if error is not None and error.kind is ErrorKind.RATE_LIMITED:
+            raise _rate_limited(error)
     resources = [asdict(r) for r in _resources(rows, env_map)]
     if cache is not None:
         cache.put(_view_key(client), resources)

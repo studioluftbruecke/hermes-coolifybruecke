@@ -1,6 +1,7 @@
 // node desktop_write_path.mjs <case>: one case per process (the page keeps module state).
 // Mounts the real desktop/plugin.js on desktop_page_harness.mjs and prints one line
 // RESULT {"ok": bool, ...details}. The Python test runs every case and asserts ok.
+import fs from 'node:fs'
 import * as h from './harness.mjs'
 import plugin from './plugin.mjs'
 
@@ -8,6 +9,8 @@ const APPS = [
   { uuid: 'app-a', name: 'app-a', kind: 'application', project: 'Demo', environment: 'staging', status: 'running:healthy' },
   { uuid: 'app-b', name: 'app-b', kind: 'application', project: 'Demo', environment: 'staging', status: 'running:healthy' }
 ]
+// What GET /actions answers: actions.catalog(), written here by the Python test.
+const CATALOG = JSON.parse(fs.readFileSync(new URL('./actions.json', import.meta.url), 'utf8'))
 const iso = ago => new Date(Date.now() - ago).toISOString()
 const FIX = {
   setup: { ok: true, configured: true, steps: [] },
@@ -18,11 +21,7 @@ const FIX = {
   },
   actions: {
     ok: true,
-    actions: [
-      { kind: 'deploy', label: 'Deploy', target_kinds: ['application'] },
-      { kind: 'restart', label: 'Restart', target_kinds: ['application'] },
-      { kind: 'cancel', label: 'Cancel deployment', target_kinds: ['application'] }
-    ],
+    actions: CATALOG,
     action_token: { role: 'api', setting: 'COOLIFYBRUECKE_TOKEN', deploy: true }
   },
   snapshot: opts => ({

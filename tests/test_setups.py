@@ -219,3 +219,35 @@ def test_no_surface_says_action_or_overview_token(kit):
     joined = "\n".join(texts).lower()
     joined = re.sub(r'"\s*\n\s*f?"', "", joined)  # strings split over two source lines
     assert "action token" not in joined and "overview token" not in joined
+
+
+OFF = {"off": (False, False), "half": (False, True), "on": (True, False), "old": (None, False)}
+
+
+@pytest.mark.parametrize("states, reason, unlock", [
+    (["off", "half"], "Sentinel is off on every server", "Sentinel"),
+    (["on", "on"], "Sentinel is running, but Metrics is off on every server", "Metrics"),
+    (["old"], "Metrics is off on every server", "Metrics"),
+    (["off", "on"], "No server sends metrics (s0: Sentinel is off; s1: Sentinel is running, but Metrics is off)",
+     "Sentinel or Metrics"),
+])
+def test_missing_server_stats_name_the_switch_that_is_off(kit, states, reason, unlock):
+    def settings(state):
+        sentinel, metrics = OFF[state]
+        return {"is_metrics_enabled": metrics, **({} if sentinel is None else {"is_sentinel_enabled": sentinel})}
+
+    servers = [{"uuid": f"u{i}", "name": f"s{i}", "is_reachable": True, "is_usable": True, "settings": settings(s)}
+               for i, s in enumerate(states)]
+    token = "tok-" + "-".join(states)
+    fake = kit.FakeCoolify({token: "teamwide_read"})
+
+    def transport(method, url, headers, body, timeout):
+        if url.endswith("/servers"):
+            return kit.client.HttpResponse(200, json.dumps(servers).encode())
+        return fake(method, url, headers, body, timeout)
+
+    out = kit.plugin.capabilities_report(kit.settings(), {"COOLIFYBRUECKE_READ_TOKEN": token}.get, transport=transport)
+    gone = missing(out)["server_stats"]
+    assert gone["reason"] == reason
+    assert gone["unlock"] == f"in Coolify: Servers, the server, {unlock}: switch it on"
+    assert out["instance"]["metrics_enabled_servers"] == f"0/{len(states)}"

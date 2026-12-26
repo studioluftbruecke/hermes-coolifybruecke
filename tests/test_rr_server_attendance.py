@@ -76,6 +76,92 @@ def test_programmatic_platforms_are_unattended(plugin, platform):
     assert refused and refused["error"] == "unattended"
 
 
+class CtxWithOrigin(Ctx):
+    """A Hermes that says what started the turn: `turn_origin()` answers, or raises, `origin`."""
+
+    def __init__(self, origin):
+        super().__init__("telegram")
+        self.origin = origin
+
+    def turn_origin(self):
+        if isinstance(self.origin, BaseException):
+            raise self.origin
+        return self.origin
+
+
+@pytest.mark.parametrize("origin", ["process_notification", "delegation_result", "kanban_wake", "a_later_one",
+                                    RuntimeError("moved")])
+def test_a_turn_hermes_started_itself_is_refused_before_any_request(plugin, kit, origin):
+    fake = kit.FakeCoolify({})
+    gate = plugin.make_action_gate(_settings, {"COOLIFYBRUECKE_TOKEN": "tok"}.get,
+                                   lambda: plugin.run_context_from(CtxWithOrigin(origin)),
+                                   plugin.ApprovalTickets(), transport=fake)
+    decision = gate(tool_name="coolify_action", args={"kind": "restart", "target": "x"}, session_id="s1")
+    assert decision["action"] == "block" and fake.requests == []
+    assert "Ask the user to confirm in a message" in decision["message"]
+
+
+def test_a_person_in_the_turn_makes_it_attended_again(plugin):
+    ctx = CtxWithOrigin("delegation_result")
+    assert _verdict(plugin, ctx)["error"] == "unattended"
+    ctx.origin = None  # Hermes clears it when a person's message joins the turn
+    assert _verdict(plugin, ctx) is None
+
+
+@pytest.fixture
+def turn():
+    """Hermes' real turn event bound in this context, and its real `ctx.turn_origin()`."""
+    context = pytest.importorskip("gateway.session_context")
+    event = pytest.importorskip("gateway.platforms.event").MessageEvent(text="done")
+    ctx = Ctx("telegram")
+    ctx.turn_origin = pytest.importorskip("hermes_cli.plugin_session").turn_origin
+    token = context._SESSION_TURN_EVENT.set(event)
+    yield event, ctx
+    context._SESSION_TURN_EVENT.reset(token)
+
+
+@pytest.mark.parametrize("origin", ["process_notification", "delegation_result", "kanban_wake"])
+def test_a_subagent_of_a_turn_hermes_started_is_refused_until_a_person_joins(plugin, kit, turn, origin):
+    from agent.delegation_context import delegated_child_context
+    event, ctx = turn
+    event.set_turn_origin(origin)
+    fake = kit.FakeCoolify({})
+    gate = plugin.make_action_gate(_settings, {"COOLIFYBRUECKE_TOKEN": "tok"}.get, lambda: plugin.run_context_from(ctx),
+                                   plugin.ApprovalTickets(), transport=fake)
+    call = {"tool_name": "coolify_action", "args": {"kind": "restart", "target": "x"}, "session_id": "s1"}
+    with delegated_child_context("child"):
+        assert ctx.turn_origin() is None  # Hermes names no producer to a subagent
+        decision = gate(**call)
+        assert decision["action"] == "block" and fake.requests == []
+        assert "Ask the user to confirm in a message" in decision["message"]
+        event.clear_turn_origin()  # what Hermes does when a person's message joins the turn
+        assert _verdict(plugin, ctx) is None
+        gate(**call)
+        assert fake.requests  # now the plugin plans the action with Coolify
+
+
+def test_a_subagent_of_a_turn_a_person_started_stays_attended(plugin, turn):
+    from agent.delegation_context import delegated_child_context
+    with delegated_child_context("child"):
+        assert _verdict(plugin, turn[1]) is None
+
+
+@pytest.mark.parametrize("attribute, refused", [("missing", False), ("raises", True)])
+def test_a_changed_private_origin_read(plugin, turn, monkeypatch, attribute, refused):
+    """Gone: the public answer alone decides. There but failing: nobody is taken to be present."""
+    import gateway.session_context as context
+
+    def fails():
+        raise RuntimeError("changed")
+
+    turn[1].turn_origin = lambda: None
+    if attribute == "missing":
+        monkeypatch.delattr(context, "bound_turn_origin")
+    else:
+        monkeypatch.setattr(context, "bound_turn_origin", fails)
+    assert bool(_verdict(plugin, turn[1])) is refused
+
+
 def test_a_cron_execution_from_ctx_is_unattended(plugin):
     refused = _verdict(plugin, Ctx("desktop", cron=True))
     assert refused and refused["error"] == "unattended"

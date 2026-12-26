@@ -35,9 +35,9 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 try:
-    from .redact import redact
+    from .redact import after_the_cut, key_markers, redact
 except ImportError:  # loaded as a top-level module (scripts)
-    from redact import redact  # type: ignore
+    from redact import after_the_cut, key_markers, redact  # type: ignore
 
 CATALOGUE_VERSION = "1"
 MAX_INPUT_CHARS = 2_000_000
@@ -270,8 +270,6 @@ _SIGNAL = re.compile(
     r"timed out|timeout|unauthorized|forbidden|warning)\b",
     re.IGNORECASE)
 _TIMESTAMP_ONLY = re.compile(r"^\s*\[?\d{4}-(?:[A-Za-z]{3}|\d{2})-\d{2}[ T][\d:.]+Z?\]?\s*$")
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _STEP_PREFIX = re.compile(r"^\s*(?:\[[^\]]{8,40}\]\s*)?(?:\d{4}-[A-Za-z]{3}-\d{2} [\d:.]+\s*)?"
                           r"(?:#\d+\s+)?(?:\d+\.\d+\s+)?")
 
@@ -357,7 +355,7 @@ def normalize_log(raw: Any) -> tuple[list[str], str]:
 
 
 def _clean(line: str) -> str:
-    line = _CONTROL.sub("", _ANSI.sub("", line)).rstrip()
+    line = line.rstrip()
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS - 1] + "…"
 
 
@@ -455,12 +453,14 @@ def classify(raw: Any, *, source: str = "pasted", deployment_uuid: Optional[str]
     size = sum(len(line) + 1 for line in lines)
     while size > MAX_INPUT_CHARS and dropped < len(lines) - 1:  # keep the end: deploys fail there
         size -= len(lines[dropped]) + 1
-        lines[dropped] = ""  # blanked, not removed, so line numbers stay true
+        # Blanked, not removed, so line numbers stay true. A private key that began here goes on below.
+        lines[dropped] = key_markers(lines[dropped])
         dropped += 1
+    beyond = {i: rest for i, line in enumerate(lines) if (rest := after_the_cut(line))}
     redacted, redactions = redact("\n".join(lines))
     lines = redacted.split("\n")
 
-    scores = score(lines)
+    scores = score([f"{line}\n{beyond[i]}" if i in beyond else line for i, line in enumerate(lines)])
     ranked = sorted(scores, key=lambda s: -s.score)  # stable: catalogue order breaks ties
     winner = ranked[0] if ranked and ranked[0].score >= ranked[0].row.min_score else None
     if winner is None:

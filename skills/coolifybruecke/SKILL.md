@@ -1,7 +1,7 @@
 ---
 name: coolifybruecke
 description: "Operate Coolify through Coolifybrücke: tools, debug order, safety."
-version: 0.2.0
+version: 0.3.2
 author: Studio Luftbrücke
 license: MIT
 metadata:
@@ -42,7 +42,8 @@ If the user's message already carries `@coolify:...` context (an "Attached Conte
 ## What needs me: the attention list
 
 `coolify_overview` opens with "NEEDS YOU (N), worst first", one line per item with its fix, or
-"NEEDS YOU: nothing." Answer "what needs me?" from that list in one call. The page, the status-bar
+"NEEDS YOU: nothing." A "COULD NOT CHECK" block names what a failed read left unknown: tell the user,
+and do not call those apps or servers fine. Answer "what needs me?" from that list in one call. The page, the status-bar
 chip and the alert job read the same list, so your count matches theirs.
 
 | Signal | Means | Fix to propose |
@@ -167,7 +168,8 @@ before?", "what changed?"). It is never loaded automatically.
   prompt. A click in the page is never approved in chat, so never claim that it was.
 - **Unattended runs refuse actions.** In cron jobs, webhooks, the API server and single-query runs
   `coolify_action` refuses without asking; reads keep working. Do not retry; tell the user to run it
-  from a chat.
+  from a chat. A turn Hermes started by itself (a background process, a delegation or a Kanban card
+  finished) is refused too: ask the user to confirm in a message, then call it again.
 - **`rate_limited` means wait.** Coolify allows about 200 API requests per minute per Coolify user,
   shared by all of that user's tokens (the Coolifybrücke page included). On a `rate_limited` answer
   ("Coolify is limiting API requests; try again in N s"), stop calling Coolify tools for those N

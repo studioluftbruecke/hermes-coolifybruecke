@@ -188,6 +188,18 @@ const cases = {
       return { ok, ...seen }
     })
   },
+  // The snapshot is the plugin's own answer for fixtures/snapshot.json, written by the Python test.
+  cards_name_the_switch_that_is_off() {
+    const snapshot = JSON.parse(fs.readFileSync(new URL('./snapshot.json', import.meta.url), 'utf8'))
+    boot({ ...snapshot, servers_widget: true })
+    return h.settle().then(() => {
+      const seen = Object.fromEntries(h.all(n => n.props['data-cc-server']).map(n => [n.props['data-cc-server'], (/No metrics.*/.exec(h.text(n)) || [null])[0]]))
+      const running = 'No metrics: Sentinel is running, but Metrics is off for this server (Coolify: Servers, edge, Metrics).'
+      const off = name => 'No metrics: Sentinel is off for this server (Coolify: Servers, ' + name + ', Sentinel).'
+      const ok = same(seen, { 'srv-main': null, 'srv-edge': running, 'srv-bare': off('bare'), 'srv-half': off('half'), 'srv-old': 'No metrics: Metrics is off for this server (Coolify: Servers, old, Metrics).' })
+      return { ok, seen }
+    })
+  },
   servers_cards_count_their_resources() {
     boot({ ...MULTI, servers_widget: true })
     return h.settle().then(() => {

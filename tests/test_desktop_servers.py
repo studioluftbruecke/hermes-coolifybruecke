@@ -13,9 +13,15 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_snapshot as ts  # noqa: E402
+from partial_fakes import fresh  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
@@ -31,6 +37,7 @@ CASES = {
     "one_server_shows_no_server_text": "one server: no row text, no switch, the card still counts",
     "older_backend_half_shows_none_of_it": "a snapshot without servers fields: no row text, no switch, no count",
     "servers_cards_count_their_resources": "each Servers card says how many resources run on it",
+    "cards_name_the_switch_that_is_off": "a card without metrics says whether Sentinel or Metrics is off, as read",
     "live_snapshot_both_servers": "the real instance (masked) renders both servers with the measured split",
 }
 
@@ -49,6 +56,10 @@ def page_dir(tmp_path_factory):
     shutil.copy(HERE / "desktop_page_harness.mjs", work / "harness.mjs")
     shutil.copy(HERE / "desktop_servers.mjs", work / "cases.mjs")
     shutil.copy(HERE / "fixtures" / "servers-live.json", work / "servers-live.json")
+    get_setting, get_secret, kwargs = fresh("tok-action", "tok-read")
+    instance = ts.Instance({"tok-action": "scoped", "tok-read": "teamwide"})
+    _, snapshot = ts._plugin().api_snapshot(get_setting, get_secret, transport=instance, data_dir=None, **kwargs)
+    (work / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
     return node, work
 
 

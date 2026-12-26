@@ -20,6 +20,11 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+try:
+    from .capabilities import metrics_off
+except ImportError:  # loaded as a top-level module (tests, scripts)
+    from capabilities import metrics_off  # type: ignore
+
 RANGES: dict[str, int] = {"1h": 60, "6h": 360, "24h": 1440, "7d": 10080}
 RANGE_TTL_S: dict[str, float] = {"1h": 60.0, "6h": 300.0, "24h": 600.0, "7d": 1800.0}
 FORECAST_MAX_DAYS = 30.0
@@ -114,7 +119,7 @@ def range_payload(read: Any, servers: list[dict], range_id: str, *, path: Option
     out: dict[str, Any] = {"range": range_id, "minutes": RANGES[range_id], "servers": {}}
     for server in servers:
         uuid = server.get("uuid")
-        if not uuid or server.get("metrics_enabled") is False:
+        if not uuid or metrics_off(server):
             continue
         got = read_range(read, uuid, range_id, path=path, key=key, now=now)
         week = got if range_id == "7d" else read_range(read, uuid, "7d", path=path, key=key, now=now)

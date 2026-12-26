@@ -373,6 +373,19 @@ def test_an_approved_choice_keeps_the_ticket(pkg):
     assert hermes.handler(args)["ok"]
 
 
+def test_an_approval_for_one_rollback_does_not_cover_another_version(pkg):
+    """Hermes keeps "for this session" and "always" per rule key, so the key names the version."""
+    hermes = Hermes(pkg, attended(), Instance())
+
+    def rule(kind, **params):
+        args = {"kind": kind, "target": "shop-web-staging", **({"params": params} if params else {})}
+        return hermes.gate(tool_name="coolify_action", args=args, session_id="s1")["rule_key"]
+
+    assert rule("rollback", commit="good111") == rule("rollback", commit="good111")
+    assert rule("rollback", commit="good111") != rule("rollback", commit="other99")
+    assert rule("restart") == "coolify_action:restart:app-stg"
+
+
 def test_handler_without_the_hook_refuses_and_sends_nothing(pkg):
     fake = Instance()
     hermes = Hermes(pkg, attended(), fake)

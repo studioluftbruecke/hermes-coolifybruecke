@@ -337,7 +337,7 @@ def test_a_fresh_snapshot_notices_a_new_server(m, tmp_path):
                "settings": {"is_metrics_enabled": False}}
     status, body = m.pkg.api_snapshot(settings(), secrets(), **setup(m, Instance(PAIR, extra_servers=[builder]),
                                                                      tmp_path))
-    assert status == 200 and len(body["servers"]) == 3
+    assert status == 200 and len(body["servers"]) == 6
     assert [e.text for e in m.notes.Notebook(tmp_path).entries()] == ["New server visible: builder (srv-builder)."]
     # a scoped read sees no servers: no "server gone" entries
     m.pkg.api_snapshot(settings(), secrets(read=None), **setup(m, Instance({"tok-action": "scoped"}), tmp_path))
@@ -382,8 +382,10 @@ def test_deployment_and_server_references(m, tmp_path):
     assert "Deployment dep-fail-2 of shop-web-staging" in text and "Build logs are not included" in text
     text = expand(m, "server/srv-main", tmp_path)
     assert "server main (uuid srv-main)" in text and "CPU 14%" in text
-    text = expand(m, "server/edge", tmp_path)
-    assert "Sentinel metrics are off" in text
+    for name, cause in (("edge", "Sentinel is running, but Metrics is off"), ("bare", "Sentinel is off"),
+                        ("half", "Sentinel is off"), ("old", "Metrics is off")):
+        text = expand(m, f"server/{name}", tmp_path)
+        assert text.count(f"No metrics: {cause} for this server") == 1 and text.count(" off ") == 1
     assert "No server matches 'nope'" in expand(m, "server/nope", tmp_path)
     scoped = expand(m, "server/srv-main", tmp_path, Instance({"tok-action": "scoped"}), read=None)
     assert "scoped tokens cannot read servers" in scoped

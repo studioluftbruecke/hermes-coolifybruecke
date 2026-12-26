@@ -9,6 +9,8 @@ import fs from 'node:fs'
 import * as h from './harness.mjs'
 import plugin, { statusClass } from './plugin.mjs'
 
+// What GET /actions answers: actions.catalog(), written here by the Python test.
+const CATALOG = JSON.parse(fs.readFileSync(new URL('./actions.json', import.meta.url), 'utf8'))
 const iso = ago => new Date(Date.now() - ago).toISOString()
 
 const app = (name, status) => ({
@@ -24,19 +26,14 @@ const FIX = {
   },
   actions: {
     ok: true,
-    actions: [
-      { kind: 'deploy', label: 'Deploy', target_kinds: ['application'] },
-      { kind: 'restart', label: 'Restart', target_kinds: ['application'] },
-      { kind: 'start', label: 'Start', target_kinds: ['application'] },
-      { kind: 'stop', label: 'Stop', target_kinds: ['application'] }
-    ],
+    actions: CATALOG,
     action_token: { role: 'api', setting: 'COOLIFYBRUECKE_TOKEN', deploy: true }
   }
 }
 
 function boot(opts) {
   const resources = opts.resources || []
-  const snapshot = { ok: true, taken_at: iso(2000), servers: [], resources, fleet: opts.fleet || {}, deployments: { running: [] }, summary: opts.summary || [], attention: opts.attention || [], latest_deployments: [] }
+  const snapshot = { ok: true, taken_at: iso(2000), servers: opts.servers || [], unchecked: opts.unchecked, resources, fleet: opts.fleet || {}, deployments: { running: [] }, summary: opts.summary || [], attention: opts.attention || [], latest_deployments: opts.noDeploys ? null : [] }
   const apps = { id: 'apps', type: 'resources', size: 'l', props: { row_actions: opts.rowActions || ['deploy', 'restart', 'stop', 'start'], pairs: false } }
   const layout = {
     ok: true,
@@ -64,8 +61,8 @@ function boot(opts) {
   }
   const contributions = []
   plugin.register(ctx)
-  const parts = ['page'].map(id => contributions.find(c => c.id === id))
-  h.mount(h.jsx('div', { children: parts.map(c => h.jsx('section', { children: c.render() })) }))
+  const chip = contributions.find(c => c.area === 'statusBar.right')
+  h.mount(h.jsx('div', { children: [h.jsx('section', { children: contributions.find(c => c.id === 'page').render() }), h.jsx('footer', { children: chip.data.render() })] }))
 }
 
 const rowOf = uuid => h.all(n => n.type === 'div' && n.props['data-cc-app'] === uuid)[0]
@@ -138,7 +135,73 @@ const VOCAB = [
   ['degraded', 'unknown'], ['', 'unknown'], [undefined, 'unknown']
 ]
 
+const SUMMARY = [{ id: 'summary', type: 'summary', size: 'l', props: {} }]
+const ALL = SUMMARY.concat([{ id: 'servers', type: 'servers', size: 'l', props: {} }, { id: 'deploys', type: 'deployments', size: 'l', props: {} }])
+const SERVER = { uuid: 's1', name: 'main', reachable: true, usable: true, metrics_enabled: false }
+const toneIn = node => {
+  const dot = node && h.all(n => n.props['data-dot'] !== undefined, [node])[0]
+  return dot ? dot.props['data-tone'] : null
+}
+// What the summary row and the status-bar chip say, with their dots.
+const verdict = () => {
+  const row = h.all(n => n.props['data-cc-summary'] !== undefined)[0]
+  const chip = h.all(n => n.type === 'button', h.all(n => n.type === 'footer'))[0]
+  return { row: h.text(row), rowTone: toneIn(row), chip: chip.props.title, chipTone: toneIn(chip), page: h.pageText() }
+}
+
 const cases = {
+  counts_running() {
+    boot({ widgets: SUMMARY, servers: [SERVER], unchecked: [], resources: [app('a', 'running:healthy'), app('b', 'running:unknown'), app('off', 'exited:unhealthy')] })
+    return h.settle().then(() => {
+      const v = verdict()
+      return { ok: v.row === '2 apps running, 1 stopped' && v.rowTone === 'good' && v.chipTone === 'good' && !v.chip.includes('not check'), ...v }
+    })
+  },
+  counts_stopped() {
+    boot({ widgets: SUMMARY, servers: [SERVER], resources: [app('a', 'exited:unhealthy'), app('b', 'exited'), app('new', 'created')] })
+    return h.settle().then(() => {
+      const v = verdict()
+      return { ok: v.row === '0 apps running, 2 stopped, 1 in another state' && v.rowTone !== 'good' && !v.page.includes('healthy'), ...v }
+    })
+  },
+  unread_lists() {
+    const error = path => 'GET ' + path + ': Server Error'
+    boot({ widgets: ALL, noDeploys: true, resources: [], unchecked: [{ source: 'applications', what: 'apps', error: error('/applications') }, { source: 'servers', what: 'servers', error: error('/servers') }] })
+    return h.settle().then(() => {
+      const v = verdict()
+      return { ok: v.row === 'Could not check apps (GET /applications: Server Error), servers (GET /servers: Server Error)' && v.rowTone === 'warn' &&
+        v.chipTone === 'warn' && v.chip.includes('could not check apps, servers') && !v.chip.includes('0/0') && !v.chip.includes('0 failing') &&
+        !v.page.includes('No resources yet') && !v.page.includes('returned no servers') && !v.page.includes('0 apps'), ...v }
+    })
+  },
+  unread_beside_a_problem() {
+    boot({ widgets: SUMMARY, servers: [{ ...SERVER, reachable: false }], resources: [app('a', 'running:healthy')], summary: [{ signal: 'server_down', label: 'server down', severity: 'bad', count: 1 }],
+      attention: [{ signal: 'server_down', severity: 'bad', title: 'Server main is not reachable', server_uuid: 's1' }], unchecked: [{ source: 'services', what: 'services', error: 'GET /services: Server Error' }] })
+    return h.settle().then(() => {
+      const v = verdict()
+      return { ok: v.row.includes('1 server down') && v.row.includes('Could not check services') && v.chipTone === 'bad' && v.chip.includes('could not check services'), ...v }
+    })
+  },
+  unread_environments() {
+    const nameless = name => ({ ...app(name, 'running:healthy'), environment: null, project: null })
+    boot({ servers: [SERVER], resources: [nameless('a'), nameless('b'), app('c', 'running:healthy')], unchecked: [{ source: 'environments', what: 'project and environment names', error: 'GET /projects: Server Error' }] })
+    return h.settle().then(() => {
+      const heads = h.all(n => n.props.role === 'heading').map(n => h.text(n))
+      return { ok: JSON.stringify(heads) === JSON.stringify(['staging · 1 app', 'environment unknown · 2 apps']) && ['app-a', 'app-b', 'app-c'].every(u => rowOf(u)), heads, page: h.pageText() }
+    })
+  },
+  unread_environments_in_a_pinned_widget() {
+    const nameless = { ...app('a', 'running:healthy'), environment: null, project: null }
+    boot({ widgets: [{ id: 'pinned', type: 'resources', size: 'l', props: { environment: 'staging' } }], servers: [SERVER], resources: [nameless], unchecked: [{ source: 'environments', what: 'project and environment names', error: 'GET /projects: Server Error' }] })
+    return h.settle().then(() => ({ ok: h.pageText().includes('Could not check project and environment names.'), page: h.pageText() }))
+  },
+  not_read_yet() {
+    boot({ widgets: SUMMARY, servers: [SERVER], resources: [app('a', 'running:healthy')], unchecked: [{ source: 'deployments', what: 'the last deploy of 15 apps', error: null }] })
+    return h.settle().then(() => {
+      const v = verdict()
+      return { ok: v.row === '1 app running. Not read yet: the last deploy of 15 apps' && v.rowTone === 'muted' && v.chipTone === 'muted', ...v }
+    })
+  },
   vocabulary() {
     const wrong = VOCAB.filter(([status, want]) => statusClass(status) !== want)
     return Promise.resolve({ ok: wrong.length === 0, wrong, checked: VOCAB.length })

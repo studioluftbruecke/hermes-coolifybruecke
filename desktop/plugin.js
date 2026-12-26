@@ -47,7 +47,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'coolifybruecke'
 // This half's version; equal to plugin.yaml's (a test checks). GET /setup names the Hermes half's.
-const VERSION = '0.3.1'
+const VERSION = '0.3.2'
 const PATH = '/coolifybruecke'
 const TAG = '[' + ID + ']'
 const SESSION_TITLE = 'Coolifybrücke'
@@ -683,7 +683,9 @@ function useRights() {
     }
     const allows = (kind, resource) => {
       const spec = specs.get(kind)
-      return Boolean(spec && inScope(resource) && (spec.target_kinds || []).includes(resource.kind))
+      // Cancel acts on a deployment; its rights are those of the application the row belongs to.
+      const kinds = spec && spec.target === 'deployment' ? ['application'] : (spec && spec.target_kinds) || []
+      return Boolean(spec && inScope(resource) && kinds.includes(resource.kind))
     }
     return { canAct, reason, specs, inScope, allows, loaded: Boolean(catalog.data && caps.data), token: actionToken }
   }, [catalog.data, caps.data])
@@ -1511,6 +1513,15 @@ function attentionFor(data, uuid) {
   return ((data && data.attention) || []).filter(a => a.resource_uuid === uuid)
 }
 
+// What this snapshot could not check: [{ source, what, error }]. Without an error its turn comes with
+// one of the next reads. Whatever a source here would show is unknown, never zero and never fine.
+function uncheckedIn(data) {
+  const all = (data && data.unchecked) || []
+  return { failed: all.filter(u => u.error), waiting: all.filter(u => !u.error), has: source => all.some(u => u.source === source) }
+}
+
+const plural = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's')
+
 // The server each resource runs on (0.3.0): `servers` on every resource, names, primary first; []
 // means unknown. Server text and the server switch appear only when there is more than one server
 // and at least one row names its server, so a one-server instance, or an older backend half that
@@ -1577,17 +1588,29 @@ function SummaryWidget({ widget }) {
   const only = new Set(props.signals || [])
   const rows = (data.summary || []).filter(s => !only.size || only.has(s.signal))
   const running = ((data.deployments || {}).running || []).length
-  const apps = (data.resources || []).filter(r => r.kind === 'application').length
+  const unread = uncheckedIn(data)
   const changed = (data.attention || []).filter(a => a.signal === 'env_changed' && a.resource_uuid)
   const resources = new Map((data.resources || []).map(r => [r.uuid, r]))
   const redeployable = changed.map(a => resources.get(a.resource_uuid)).filter(r => r && rights.allows('deploy', r))
+  const notes = [
+    unread.failed.length ? 'Could not check ' + unread.failed.map(u => u.what + ' (' + u.error + ')').join(', ') : null,
+    unread.waiting.length ? 'Not read yet: ' + unread.waiting.map(u => u.what).join(', ') : null
+  ].filter(Boolean)
   if (!rows.length && !running) {
     const last = lastDeployAgo(data)
+    const states = (data.resources || []).filter(r => r.kind === 'application').map(r => statusClass(r.status))
+    const count = state => states.filter(s => s === state).length
+    const counted = [
+      plural(count('running'), 'app') + ' running',
+      count('stopped') ? count('stopped') + ' stopped' : null,
+      count('unknown') ? count('unknown') + ' in another state' : null,
+      last ? 'last deploy ' + last : null
+    ].filter(Boolean).join(', ')
     return el(
       'div',
       { 'data-cc-summary': 'clear', style: { ...S.row(8), flexWrap: 'wrap' } },
-      el(StatusDot, { tone: 'good' }),
-      el('span', { style: { ...S.text, color: T.primary } }, apps + ' apps healthy' + (last ? ', last deploy ' + last : ''))
+      el(StatusDot, { tone: unread.failed.length ? 'warn' : unread.waiting.length || !count('running') ? 'muted' : 'good' }),
+      el('span', { style: { ...S.text, color: T.primary } }, (unread.has('applications') ? [] : [counted]).concat(notes).join('. '))
     )
   }
   return el(
@@ -1610,6 +1633,7 @@ function SummaryWidget({ widget }) {
       )
     ),
     running ? el('span', { style: { ...S.row(4), ...S.text } }, el(StatusDot, { tone: 'warn' }), el('b', {}, String(running)), ' deploying') : null,
+    notes.length ? el('span', { style: S.text }, notes.join('. ')) : null,
     focus ? el(Button, { onClick: () => $focus.set(null), size: 'xs', variant: 'ghost' }, 'Show all') : null,
     el('span', { style: { flex: 1 } }),
     props.redeploy_changed !== false && redeployable.length
@@ -1771,6 +1795,19 @@ function SignalBadges({ items }) {
   )
 }
 
+// The header of a group of rows. The line and the space go above it, and its first row has no line of
+// its own (rowLine), so it reads as the start of its rows and not as the end of the group before.
+function GroupHeader({ first, text, title }) {
+  return el('div', {
+    'aria-level': 3,
+    role: 'heading',
+    style: { ...S.small, color: T.secondary, fontWeight: 600, padding: first ? '4px 8px' : '12px 8px 4px', ...(first ? null : { borderTop: '1px solid ' + T.stroke, marginTop: 12 }) },
+    title
+  }, text)
+}
+
+const rowLine = index => (index ? S.hair : null)
+
 function AppRow({ index = 0, resource, row, items, rowActions, rights, locked, showEnvKeys, showServer }) {
   const open = useValue($openApp)
   const isOpen = Boolean(open && open.uuid === resource.uuid)
@@ -1796,7 +1833,7 @@ function AppRow({ index = 0, resource, row, items, rowActions, rights, locked, s
   const deployed = row && row.last_good // what runs: the last finished deploy (none known: no commit shown)
   return el(
     'div',
-    { ...rowAttrs(index), 'data-cc-app': resource.uuid, ref, style: { ...S.col(6), padding: '6px 8px', ...S.hair } },
+    { ...rowAttrs(index), 'data-cc-app': resource.uuid, ref, style: { ...S.col(6), padding: '6px 8px', ...rowLine(index) } },
     el(
       'div',
       { style: { ...S.row(8), flexWrap: 'wrap' } },
@@ -1850,7 +1887,7 @@ function PairLine({ index = 0, apps, fleet, rights, caps }) {
   const order = apps.slice().sort((a, b) => isProtected(caps, a.environment) - isProtected(caps, b.environment) || String(a.environment).localeCompare(String(b.environment)))
   return el(
     'div',
-    { ...rowAttrs(index), 'data-cc-pair': order.map(r => r.uuid).join(','), style: { ...S.row(10), flexWrap: 'wrap', padding: '4px 8px', ...S.hair } },
+    { ...rowAttrs(index), 'data-cc-pair': order.map(r => r.uuid).join(','), style: { ...S.row(10), flexWrap: 'wrap', padding: '4px 8px', ...rowLine(index) } },
     el('span', { style: { ...S.strong, minWidth: 160 } }, String(order[0].git_repository).replace(/^.*[/:]([^/]+\/[^/]+?)(\.git)?$/, '$1')),
     ...order.map((r, i) => {
       const row = fleet[r.uuid] || {}
@@ -1912,10 +1949,18 @@ function ResourcesWidget({ widget }) {
   const sorted = shown.slice().sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)))
   const apps = sorted.filter(r => r.kind === 'application')
   const others = sorted.filter(r => r.kind !== 'application')
-  const groups = (props.environment ? [props.environment] : envs).map(e => ({ env: e, list: apps.filter(r => r.environment === e) })).filter(g => g.list.length)
+  const groups = (props.environment ? [props.environment] : envs.concat([null])).map(e => ({ env: e, list: apps.filter(r => (r.environment || null) === e) })).filter(g => g.list.length)
   const known = r => Boolean(fleet[r.uuid] && fleet[r.uuid].last_good && fleet[r.uuid].last_good.commit && fleet[r.uuid].last_good.commit !== 'HEAD')
+  const envHead = (g, first) => {
+    const count = plural(g.list.length, 'app')
+    if (!g.env) return el(GroupHeader, { key: 'g-unknown', first, text: 'environment unknown · ' + count, title: 'Coolify did not name the environment of ' + count })
+    const locked = isProtected(caps, g.env)
+    return el(GroupHeader, { key: 'g-' + g.env, first, text: g.env + (locked ? ' · protected' : '') + ' · ' + count, title: 'Coolify environment: ' + g.env + ' (' + count + (locked ? ', protected' : '') + ')' })
+  }
   const pairs = props.pairs !== false && !props.environment && !focus && !server ? pairsOf(all).filter(list => list.every(known)) : []
+  const showPairs = pairs.length > 0 && !query && !env
   const row = (r, index) => el(AppRow, { key: r.uuid, index, resource: r, row: fleet[r.uuid], items: items.get(r.uuid), rowActions: props.row_actions, rights, locked: isProtected(caps, r.environment), showEnvKeys: props.show_env_keys, showServer: multi && !server })
+  const listsUnread = uncheckedIn(data).failed.filter(u => ['applications', 'services', 'databases'].includes(u.source) || (u.source === 'environments' && (props.project || props.environment)))
   const filteredOn = [props.project, props.environment, props.server].filter(Boolean).join(' / ')
   return el(
     'div',
@@ -1936,25 +1981,22 @@ function ResourcesWidget({ widget }) {
     ),
     (props.row_actions || []).length && !rights.canAct && rights.loaded ? el(Small, {}, 'No action buttons: ' + (rights.reason || 'needs `deploy`') + '.') : null,
     unknown ? el('span', { 'data-cc-unknown-server': String(unknown), style: S.small }, unknown + (unknown === 1 ? ' resource' : ' resources') + ' with unknown server hidden.') : null,
-    pairs.length && !query && !env
-      ? el('div', { style: S.col(0) }, el('span', { style: { ...S.label, padding: '4px 8px' } }, 'Pipelines'), ...pairs.map((list, index) => el(PairLine, { key: list.map(r => r.uuid).join(), index, apps: list, caps, fleet, rights })))
+    showPairs
+      ? el('div', { style: S.col(0) }, el(GroupHeader, { first: true, text: 'Pipelines · ' + (pairs.length === 1 ? '1 repository' : pairs.length + ' repositories'), title: 'Repositories that run as an app in more than one environment' }), ...pairs.map((list, index) => el(PairLine, { key: list.map(r => r.uuid).join(), index, apps: list, caps, fleet, rights })))
       : null,
     shown.length
       ? el(
           'div',
           { style: { ...S.col(0), maxHeight: widget.size === 'l' ? 640 : 380, overflowY: 'auto' } },
-          ...groups.flatMap(g => [
-            el('div', { key: 'g-' + g.env, style: { ...S.label, padding: '8px 8px 2px' } }, g.env + (isProtected(caps, g.env) ? ' · protected' : '') + ' · ' + g.list.length),
-            ...g.list.map(row)
-          ]),
-          others.length ? el('div', { key: 'g-other', style: { ...S.label, padding: '8px 8px 2px' } }, 'Services and databases · ' + others.length) : null,
+          ...groups.flatMap((g, i) => [envHead(g, !i && !showPairs), ...g.list.map(row)]),
+          others.length ? el(GroupHeader, { key: 'g-other', first: !groups.length && !showPairs, text: 'Services and databases · ' + plural(others.length, 'resource'), title: 'Coolify services and databases (' + plural(others.length, 'resource') + ')' }) : null,
           ...others.map(row)
         )
       : el(EmptyState, {
           title: 'Nothing matches',
           description: all.length
             ? (server && !props.server ? 'Nothing on ' + server + ' matches. ' : '') + 'Clear the filters to see all ' + all.length + '.'
-            : filteredOn ? 'This widget filters on ' + filteredOn + '.' : 'No resources yet.'
+            : listsUnread.length ? 'Could not check ' + listsUnread.map(u => u.what).join(', ') + '.' : filteredOn ? 'This widget filters on ' + filteredOn + '.' : 'No resources yet.'
         })
   )
 }
@@ -2096,9 +2138,7 @@ function ServerCard({ server, metrics, history, range, ranged, ticks, diskWarn, 
       : el(
           Small,
           {},
-          server.metrics_enabled === false
-            ? 'No metrics: Sentinel is off for this server (Coolify: Servers, ' + server.name + ', Sentinel).'
-            : 'No metrics in this snapshot' + (server.metrics_error ? ': ' + server.metrics_error : '.')
+          server.metrics_note || 'No metrics in this snapshot.'
         )
   )
 }
@@ -2122,7 +2162,7 @@ function ServersWidget({ widget }) {
     return el(
       'div',
       { style: S.col(6) },
-      el(Small, {}, missing ? 'Needs a team-wide token.' : 'The reading token returned no servers.'),
+      el(Small, {}, uncheckedIn(snap.data).has('servers') ? 'Could not check servers.' : missing ? 'Needs a team-wide token.' : 'The reading token returned no servers.'),
       missing ? el(Button, { onClick: () => host.navigate(settingsHref(profile)), size: 'xs', variant: 'outline' }, 'Add a read-only token') : null
     )
   }
@@ -3219,10 +3259,18 @@ function StatusChip() {
   const failed = signalCount(data, 'failing')
   const running = ((data.deployments || {}).running || []).length
   const update = Boolean(caps.data && caps.data.instance && caps.data.instance.update_available)
-  const tone = snap.error ? 'bad' : !snap.data ? 'muted' : servers.some(s => !s.reachable) ? 'bad' : failed ? 'warn' : 'good'
+  const unread = uncheckedIn(data)
+  const tone = snap.error ? 'bad' : !snap.data ? 'muted' : servers.some(s => !s.reachable) ? 'bad' : failed || unread.failed.length ? 'warn' : unread.waiting.length ? 'muted' : 'good'
   const title = snap.error
     ? 'Coolifybrücke: ' + snap.error.message
-    : 'Coolify: ' + servers.filter(s => s.reachable).length + '/' + servers.length + ' servers reachable, ' + running + ' deploying, ' + failed + ' failing' + (update ? ', update available' : '') + '. Open Coolifybrücke.'
+    : 'Coolify: ' + [
+        servers.length || !unread.has('servers') ? servers.filter(s => s.reachable).length + '/' + servers.length + ' servers reachable' : null,
+        unread.has('running') ? null : running + ' deploying',
+        failed || !(unread.has('applications') || unread.has('deployments')) ? failed + ' failing' : null,
+        update ? 'update available' : null,
+        unread.failed.length ? 'could not check ' + unread.failed.map(u => u.what).join(', ') : null,
+        unread.waiting.length ? 'not read yet: ' + unread.waiting.map(u => u.what).join(', ') : null
+      ].filter(Boolean).join(', ') + '. Open Coolifybrücke.'
   return el(
     'button',
     {

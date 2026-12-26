@@ -30,6 +30,11 @@ import datetime as _dt
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional
 
+try:
+    from .capabilities import sends_metrics
+except ImportError:  # loaded as a top-level module (tests, scripts)
+    from capabilities import sends_metrics  # type: ignore
+
 SETTLED = ("finished", "failed")
 RUNNING = ("queued", "in_progress")
 STATES = ("ok", "failing", "deploying", "never_deployed", "unknown")
@@ -208,6 +213,7 @@ class Signal:
     needs: str              # the FeatureRule id it depends on (capabilities.py)
     find: Callable[[View], list[Attention]]
     description: str = ""
+    sources: frozenset = frozenset()  # Snapshot.unchecked sources without which a missing item proves nothing
     confirm: int = 1        # alert job: runs in a row before it is announced, and before it recovers
 
 
@@ -318,18 +324,22 @@ def _behind(view: View) -> list[Attention]:
     return out
 
 
+_LISTS = frozenset({"applications", "services", "databases"})
+_APPS = frozenset({"applications", "deployments"})
+
 SIGNALS: tuple[Signal, ...] = (
     Signal("failing", "failing", "bad", "deployments", _failing,
-           "The newest finished-or-failed deployment failed and none is running."),
+           "The newest finished-or-failed deployment failed and none is running.", _APPS),
     Signal("unhealthy", "unhealthy", "bad", "resources", _unhealthy,
-           "Running but failing its health check, degraded or restarting.", confirm=2),
-    Signal("server_down", "server down", "bad", "servers", _server_down, "A server is not reachable or not usable."),
+           "Running but failing its health check, degraded or restarting.", _LISTS, confirm=2),
+    Signal("server_down", "server down", "bad", "servers", _server_down, "A server is not reachable or not usable.",
+           frozenset({"servers"})),
     Signal("server_pressure", "server pressure", "warn", "server_stats", _pressure,
-           "Disk or memory at or over the warning level.", confirm=2),
+           "Disk or memory at or over the warning level.", frozenset({"servers", "server_stats"}), confirm=2),
     Signal("env_changed", "env changed", "warn", "resources", _env_changed,
-           "An env variable changed after the last finished deployment."),
+           "An env variable changed after the last finished deployment.", _APPS),
     Signal("behind_branch", "branch ahead", "warn", "deployments", _behind,
-           "The branch head differs from the deployed commit."),
+           "The branch head differs from the deployed commit.", _APPS),
     Signal("update_available", "update", "info", "update_notice", _update, "A newer Coolify release exists."),
 )
 SIGNALS_BY_ID = {s.id: s for s in SIGNALS}
@@ -341,6 +351,39 @@ def attention(view: View) -> list[Attention]:
     order = {s.id: i for i, s in enumerate(SIGNALS)}
     items = [item for s in SIGNALS for item in s.find(view)]
     return sorted(items, key=lambda a: (SEVERITY_ORDER.get(a.severity, 9), order[a.signal], a.title.lower()))
+
+
+def limited(snapshot: Mapping[str, Any]) -> bool:
+    """Whether the token that read this snapshot is limited to some projects."""
+    return (snapshot.get("source") or {}).get("scope") == "scoped"
+
+
+def out_of_sight(snapshot: Mapping[str, Any], key: str) -> bool:
+    """Whether an attention key is about something a limited token does not see: a server, or a
+    resource missing from its list, which may be deleted or outside its projects."""
+    signal, _, about = key.partition(":")
+    known = SIGNALS_BY_ID.get(signal)
+    failed = {u["source"] for u in snapshot.get("unchecked") or []}
+    if known is None or not known.sources or not limited(snapshot) or failed & known.sources - {"deployments"}:
+        return False
+    return "servers" in known.sources or about not in {str(r.get("uuid")) for r in snapshot.get("resources") or []}
+
+
+def unread(snapshot: Mapping[str, Any], key: str) -> bool:
+    """Whether this snapshot could not check the thing an attention key is about, so the item being
+    absent does not mean it is gone."""
+    signal, _, about = key.partition(":")
+    known = SIGNALS_BY_ID.get(signal)
+    if known is None or not known.sources:
+        return False
+    failed = {u["source"] for u in snapshot.get("unchecked") or []}
+    if "token" in failed or out_of_sight(snapshot, key) or failed & (known.sources - {"deployments", "server_stats"}):
+        return True
+    if "deployments" in known.sources:  # read app by app
+        return ((snapshot.get("fleet") or {}).get(about) or {}).get("state") == "unknown"
+    return "server_stats" in known.sources and any(
+        str(s.get("uuid")) == about and sends_metrics(s) and not s.get("metrics")
+        for s in snapshot.get("servers") or [])
 
 
 def summary(items: list[Attention]) -> list[dict[str, Any]]:

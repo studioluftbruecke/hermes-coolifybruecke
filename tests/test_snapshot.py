@@ -111,10 +111,20 @@ def test_recommended_pair_reads_everything_with_the_overview_token(m2):
     snap = build(m2, inst)
     assert snap["source"]["role"] == "read_only" and snap["source"]["scope"] == "team-wide"
     assert [(s["name"], bool(s["metrics"]), s["metrics_note"] is None) for s in snap["servers"]] == [
-        ("main", True, True), ("edge", False, False)]
+        ("main", True, True), ("edge", False, False), ("bare", False, False), ("half", False, False),
+        ("old", False, False)]
     assert snap["servers"][0]["metrics"]["current"]["cpu_percent"] == 13.6
     assert len(snap["servers"][0]["metrics"]["series"]["cpu_percent"]) == 12
-    assert "Sentinel metrics are off" in snap["servers"][1]["metrics_note"]
+    assert [(s["sentinel_enabled"], s["metrics_enabled"]) for s in snap["servers"]] == [
+        (True, True), (True, False), (False, False), (False, True), (None, False)]
+    assert [s["metrics_note"] for s in snap["servers"][1:]] == [
+        "No metrics: Sentinel is running, but Metrics is off for this server (Coolify: Servers, edge, Metrics).",
+        "No metrics: Sentinel is off for this server (Coolify: Servers, bare, Sentinel).",
+        "No metrics: Sentinel is off for this server (Coolify: Servers, half, Sentinel).",
+        "No metrics: Metrics is off for this server (Coolify: Servers, old, Metrics)."]
+    # a server whose Sentinel is off sends nothing, so nothing is asked of it and nothing is missing
+    assert [p for _, p, _ in inst.requests].count("MCP get_server_metrics") == 1
+    assert not [u for u in snap["unchecked"] if u["source"] == "server_stats"]
     rows = [(r["kind"], r["name"], r["project"], r["environment"], r["status"]) for r in snap["resources"]]
     assert rows == [
         ("application", "blog", "Blog", "production", "running:unknown"),
@@ -296,7 +306,9 @@ def test_overview_text_answers_failures_and_server_load(m2):
     text = m2.pkg.overview_text(settings(), secrets("tok-action", "tok-read"), **setup(m2, inst))
     assert "read with the read-only token, team-wide" in text
     assert "- main: reachable, usable. CPU 14%, RAM 6.0 of 16.0 GiB (38%), disk 40% of 150.0 GiB, load1 0.68" in text
-    assert "- edge: reachable, usable. Sentinel metrics are off" in text
+    assert ("- edge: reachable, usable. No metrics: Sentinel is running, but Metrics is off for this server "
+            "(Coolify: Servers, edge, Metrics).") in text
+    assert "- bare: reachable, usable. No metrics: Sentinel is off for this server" in text
     assert "DEPLOYMENTS running or queued: 1" in text
     lines = text.splitlines()
     first = lines.index(next(l for l in lines if l.startswith("LATEST DEPLOYS")))

@@ -138,6 +138,13 @@ def plugin():
     return load_plugin()
 
 
+@pytest.fixture(scope="session")
+def actions_json():
+    """GET /actions' registry as the page receives it, for the node cases: a hand-written copy once
+    named target kinds the plugin does not have, and hid a button that never showed."""
+    return json.dumps(importlib.import_module(load_plugin().__name__ + ".actions").catalog())
+
+
 class Kit:
     """What the tests need, handed over as one fixture (importlib mode has no conftest imports)."""
 

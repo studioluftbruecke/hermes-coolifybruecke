@@ -23,6 +23,8 @@ PLUGIN_JS = ROOT / "desktop" / "plugin.js"
 IMPORTS = ("@hermes/plugin-sdk", "react", "react/jsx-runtime")
 
 CASES = {
+    "group_headers": "each group's header has a unit and a tooltip, a line above it (not the first) and none below",
+    "pipelines_header": "the Pipelines label is the same header, and the first group under it is set off",
     "sheet_registered_and_disposed": "scoped <style> adds theme-safe stripe and hover CSS on register and removes on dispose",
     "apps_and_services_databases_striping": "Apps per-env groups and Services/Databases alternate independently with status/buttons intact",
     "apps_striping_reindexes_on_filter": "filtering apps re-indexes visible rows so striping never collides",
@@ -35,7 +37,7 @@ CASES = {
 
 
 @pytest.fixture(scope="module")
-def page_dir(tmp_path_factory):
+def page_dir(tmp_path_factory, actions_json):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not on PATH")
@@ -45,6 +47,7 @@ def page_dir(tmp_path_factory):
         js = js.replace(f"from '{module}'", "from './harness.mjs'")
     work = tmp_path_factory.mktemp("coolify-table-rows")
     (work / "plugin.mjs").write_text(js, encoding="utf-8")
+    (work / "actions.json").write_text(actions_json, encoding="utf-8")
     shutil.copy(HERE / "desktop_page_harness.mjs", work / "harness.mjs")
     shutil.copy(HERE / "desktop_table_rows.mjs", work / "cases.mjs")
     return node, work

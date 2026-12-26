@@ -5,7 +5,7 @@ and let Hermes explain failed deploys.
 
 ![The Coolifybrücke page in Hermes Desktop: what needs you, the latest deploys, the apps by environment and the server charts](docs/screenshot-1.png)
 
-Version 0.2.6. MIT. Needs Hermes 0.23.0 or later. A Studio Luftbrücke
+Version 0.3.2. MIT. Needs Hermes 0.23.0 or later. A Studio Luftbrücke
 Hermes plugin. The full reference is in [docs/guide.md](docs/guide.md).
 
 ## What it does
@@ -48,8 +48,9 @@ same version. With Hermes and Desktop on one computer, one install covers both.
 - No Hermes on the Desktop computer: **Capabilities → Plugins → Install from Git** with the URL,
   **Agent plugin** and **Desktop UI** both selected. To update, the same with **Advanced → Force
   reinstall**. Desktop's **Update** button updates the server only.
-- After an update on the server, Desktop chats and the plugin's routes keep the old code: in
-  **Capabilities → Plugins**, switch **Agent in <profile>** off and on, then start a new chat.
+- After an update on the server, switch **Agent in <profile>** off and on in **Capabilities →
+  Plugins**, then start a new chat. The page's server code and the chat tools then run the new
+  version. If the page still behaves as before, restart Hermes once.
 - Same version in both places? Compare the Version column of `hermes plugins list` on the Desktop
   computer and `hermes -p <profile> plugins list` on the server.
 - The sidebar switch and position on the plugin's settings page are kept per Desktop, so a second
@@ -148,16 +149,21 @@ Which token setups unlock what, and the tool list: [docs/guide.md](docs/guide.md
   `coolify_action`) until the gateway restarts. The tools are gone, so no action can run.
 - **Approvals.** When the agent calls `coolify_action`, Hermes shows its approval prompt before
   anything is sent. Cron jobs, webhooks, the API server and single-query `hermes chat -q` or `-z`
-  runs are refused without asking and without any request to Coolify. With Hermes' approvals off or
-  `/yolo` on, Hermes approves without asking, as for every other gated tool. "Allow for this
+  runs are refused without asking and without any request to Coolify. So are turns Hermes starts by
+  itself, when a background process, a delegation or a Kanban card finishes: the agent then asks you
+  to confirm in a message. A subagent of such a turn is refused too, except under
+  `plugins.isolation: host`, where the plugin cannot see who started a subagent's turn. With Hermes'
+  approvals off or `/yolo` on, Hermes approves without asking, as for every other gated tool. "Allow for this
   session" or "Always" on the prompt applies to that one action on that one resource (for example
-  restarting `shop-api`): Hermes then runs it again without asking, for the session or for good,
-  until you remove its entry (`plugin_rule:coolify_action:<action>:<uuid>`) from `command_allowlist`
-  in the profile's `config.yaml`. Protected environments always ask. Details:
+  restarting `shop-api`), and for a rollback to that one version: Hermes then runs it again without
+  asking, for the session or for good, until you remove its entry
+  (`plugin_rule:coolify_action:<action>:<uuid>`, a rollback's ends in `:<version>`) from
+  `command_allowlist` in the profile's `config.yaml`. Protected environments always ask. Details:
   [Actions and your approval](docs/guide.md#actions-and-your-approval).
 - **Hermes compatibility.** The unattended-turn check imports the private Hermes module
   `gateway.session_finite`. If that import or check fails, the plugin treats the turn as unattended
-  and refuses the write. An interrupted request whose outcome is unknown says that it may have run;
+  and refuses the write. It also reads `gateway.session_context.bound_turn_origin`, to recognise a
+  subagent of a turn Hermes started; without it, only Hermes' public answer for the turn counts. An interrupted request whose outcome is unknown says that it may have run;
   it is never described as safe to repeat. A deployment id is checked before any request is sent.
 
 ## Disclosures
@@ -177,7 +183,7 @@ error that names where the redirect pointed, and nothing is sent there.
 | When | Requests |
 | --- | --- |
 | Token check (`coolify_capabilities`, the settings page's connection card and the page's availability check) | Per token: `GET /applications/<made-up id>`, `GET /applications/<made-up id>/logs`, `POST /deploy?uuid=<made-up id>`, `PATCH /applications/<made-up id>` and `DELETE /applications/<made-up id>` (the right probes, below); `GET /servers`, `GET /projects`, `GET /projects/{uuid}` per project, `GET /applications`, `GET /services` and `GET /databases`. Once: `GET /version` and an MCP `initialize` |
-| Snapshot (`coolify_overview`, `@coolify:` references, the page and its status-bar chip, the alert tick) | `GET /servers` per token, `GET /applications`, `GET /services`, `GET /databases`, `GET /deployments` (the running queue), `GET /projects` and `GET /projects/{uuid}` per project (at most every 10 minutes, or when a new environment appears); MCP `tools/call` `get_server_metrics` per server with Sentinel metrics on and `list_deployments` twice (`status=finished`, `status=failed`); `GET /deployments/applications/{uuid}?skip=0&take=N` for at most 5 apps at the edge of those lists. About 30 requests on an instance with 23 projects the first time, 6 afterwards |
+| Snapshot (`coolify_overview`, `@coolify:` references, the page and its status-bar chip, the alert tick) | `GET /servers` per token, `GET /applications`, `GET /services`, `GET /databases`, `GET /deployments` (the running queue), `GET /projects` and `GET /projects/{uuid}` per project (at most every 10 minutes, or when a new environment appears); MCP `tools/call` `get_server_metrics` per server with Sentinel and Metrics on and `list_deployments` twice (`status=finished`, `status=failed`); `GET /deployments/applications/{uuid}?skip=0&take=N` for at most 5 apps at the edge of those lists. About 30 requests on an instance with 23 projects the first time, 6 afterwards |
 | Env check (every served snapshot, for the apps that are due) | `GET /applications/{uuid}/envs` per app, each at most every 10 minutes or after its next finished deployment; at most 6 per snapshot, 40 per alert tick. A 429 ends the round |
 | Server charts of a longer range (the page) | MCP `get_server_metrics` per server with 360, 1440 or 10080 minutes, kept for 5, 10 or 30 minutes |
 | Deployment history and details (`coolify_deployments`, the page) | `GET /deployments/applications/{uuid}?skip=0&take=N`, `GET /deployments/{uuid}` |
@@ -271,11 +277,16 @@ would let that touch.
 ### Logs and pasted text
 
 `coolify_diagnose` reads a log only when you paste it or when a token holds `read:sensitive`. Log
-text is untrusted: secrets matching known formats (API tokens, bearer tokens, passwords in URLs,
-`KEY=value` with secret-looking names, the environment variables Coolify stores as one base64
-value, private keys) are masked first, then Hermes' own redactor masks what it knows as a second
-pass, and the lines the agent sees sit inside a block marked as data with a random nonce. The same
-masking applies to notebook entries and commit messages. Masking covers known formats only, so the log lines that are shown can still reach your model provider. So can the
+text is untrusted: colour codes and other control characters are removed and a line over 4,000
+characters is cut at a space, so no half of a secret stays at its end. Then secrets matching known
+formats are masked: API tokens, bearer tokens, passwords in URLs, private keys, secret-looking names
+in `KEY=value`, `KEY: value`, `"KEY": "value"`, `'KEY' => 'value'` and Dockerfile `ENV KEY value`,
+and base64 text on a line that decodes it, which is how Coolify stores the environment variables.
+Quotes escaped for a shell or for JSON, and colour codes inside a name or value, do not prevent it.
+Then Hermes' own redactor masks what it knows as a second pass, and the lines the agent sees sit
+inside a block marked as data with a random nonce. The same masking applies to notebook entries and
+commit messages. Masking covers known formats only (a value on the line after its name is not
+masked, for example), so the log lines that are shown can still reach your model provider. So can the
 live data an `@coolify:` reference adds to a message.
 
 ### Alerts output

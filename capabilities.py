@@ -163,6 +163,23 @@ class ServerView:
     reachable: Optional[bool]
     usable: Optional[bool]
     metrics_enabled: Optional[bool]
+    sentinel_enabled: Optional[bool] = None  # None: Coolify did not say
+
+
+def metrics_off(server: Mapping[str, Any]) -> Optional[tuple[str, str]]:
+    """(why this server sends no metrics, the tab in Coolify that changes it), or None when both
+    switches allow them. Sentinel collects them, Metrics is a switch of its own; what Coolify did not
+    say about Sentinel is not claimed."""
+    sentinel = server.get("sentinel_enabled")
+    if sentinel is False:
+        return "Sentinel is off", "Sentinel"
+    if server.get("metrics_enabled") is False:
+        return ("Sentinel is running, but Metrics is off" if sentinel else "Metrics is off"), "Metrics"
+    return None
+
+
+def sends_metrics(server: Mapping[str, Any]) -> bool:
+    return bool(server.get("metrics_enabled")) and metrics_off(server) is None
 
 
 @dataclass
@@ -210,7 +227,7 @@ class InstanceFacts:
     update_check: str = "off"  # on | off | failed
     mcp_enabled: Optional[bool] = None
     mcp_detail: Optional[str] = None
-    metrics_enabled_by_server: dict[str, bool] = field(default_factory=dict)
+    servers: list[ServerView] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -408,7 +425,8 @@ def inspect_token(base_url: str, slot: TokenSlot, transport: Transport, timeout:
             settings = server.get("settings") if isinstance(server.get("settings"), dict) else {}
             info.servers.append(ServerView(
                 str(server.get("uuid", "")), str(server.get("name", "")),
-                server.get("is_reachable"), server.get("is_usable"), settings.get("is_metrics_enabled")))
+                server.get("is_reachable"), server.get("is_usable"), settings.get("is_metrics_enabled"),
+                settings.get("is_sentinel_enabled")))
         info.sees.servers = len(info.servers)
     except CoolifyError as error:
         if error.kind is ErrorKind.SCOPED_REFUSED:
@@ -483,7 +501,7 @@ def instance_facts(base_url: str, slots: tuple[TokenSlot, ...], tokens: list[Tok
 
     servers_from = route_servers(tokens)
     if servers_from is not None:
-        facts.metrics_enabled_by_server = {s.uuid: bool(s.metrics_enabled) for s in servers_from.servers}
+        facts.servers = servers_from.servers
     return facts
 
 
@@ -568,9 +586,13 @@ def evaluate(rule: FeatureRule, tokens: list[TokenInfo], facts: InstanceFacts) -
     if needs.mcp and facts.mcp_enabled is not True:
         return missing("Coolify's MCP server is off or did not answer",
                        "in Coolify: Settings → Advanced → API and MCP, switch MCP on")
-    if needs.metrics and not any(facts.metrics_enabled_by_server.values()):
-        return missing("Sentinel metrics are off on every server",
-                       "in Coolify: open the server → Sentinel, enable Metrics")
+    if needs.metrics and not any(sends_metrics(vars(s)) for s in facts.servers):
+        off = {s.name: metrics_off(vars(s)) or ("Metrics is unknown", "Metrics") for s in facts.servers}
+        causes = {cause for cause, _ in off.values()}
+        tabs = " or ".join(t for t in ("Sentinel", "Metrics") if not off or t in {tab for _, tab in off.values()})
+        reason = f"{causes.pop()} on every server" if len(causes) == 1 else "No server sends metrics" + (
+            f" ({'; '.join(f'{name}: {cause}' for name, (cause, _) in off.items())})" if off else "")
+        return missing(reason, f"in Coolify: Servers, the server, {tabs}: switch it on")
     if needs.update_check:
         if facts.update_check == "off":
             return missing("The update check is switched off (setting check_updates)",
@@ -696,12 +718,12 @@ def to_model_dict(caps: Capabilities, *, show_projects: bool = True) -> dict[str
     facts = caps.instance
     instance: dict[str, Any] = {"url": caps.base_url, "reachable": facts.reachable}
     if facts.reachable:
-        metrics = facts.metrics_enabled_by_server
+        metrics = [sends_metrics(vars(s)) for s in facts.servers]
         instance.update({
             "coolify_version": facts.coolify_version, "latest_version": facts.latest_version,
             "update_available": facts.update_available, "update_check": facts.update_check,
             "mcp_enabled": facts.mcp_enabled,
-            "metrics_enabled_servers": f"{sum(metrics.values())}/{len(metrics)}" if metrics else None,
+            "metrics_enabled_servers": f"{sum(metrics)}/{len(metrics)}" if metrics else None,
         })
     else:
         instance["error"] = facts.unreachable_reason

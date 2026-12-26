@@ -852,7 +852,8 @@ COOLIFY_ACTION = {
         "start, stop, cancel (a queued or running deployment) or rollback (to an earlier image, "
         "needs params.commit). Each call asks the user for approval in Hermes, naming the action, "
         "resource, project, environment and server; nothing is sent before they approve. Refused "
-        "without asking in unattended runs (cron jobs, webhooks, single-query `hermes chat -q`), "
+        "without asking in unattended runs (cron jobs, webhooks, single-query `hermes chat -q`, a turn "
+        "Hermes started itself: ask the user to confirm in a message first), "
         "on a protected environment (setting protected_environments, default production) unless the "
         "user switched agent_on_protected on, "
         "when the API token lacks the deploy right, or when the target is outside the API "
@@ -902,14 +903,16 @@ class RunContext:
     """Whether a person can answer an approval in the run that is calling the tool."""
 
     def __init__(self, cron: bool = False, single_query: bool = False, platform: str = "",
-                 host_blind: bool = False, presence_unknown: bool = False):
+                 host_blind: bool = False, presence_unknown: bool = False, self_started: bool = False):
         self.cron, self.single_query, self.platform = cron, single_query, (platform or "").strip().lower()
         self.host_blind = host_blind
         self.presence_unknown = presence_unknown
+        self.self_started = self_started
 
     def unattended_reason(self) -> Optional[str]:
         """Hermes' own rule (tools/approval_context.py), restated: cron, a single query
-        (`hermes chat -q` / `-z`), or a programmatic platform. None when a person may be there.
+        (`hermes chat -q` / `-z`), a programmatic platform, or a turn Hermes started itself. None
+        when a person may be there.
         Fails closed: when Hermes cannot say whether the turn is a one-shot run, or a separate plugin
         host cannot see it on a CLI surface, the run counts as unattended."""
         if self.cron:
@@ -918,6 +921,8 @@ class RunContext:
             return "this is a single-query run (hermes chat -q or -z)"
         if self.platform in UNATTENDED_PLATFORMS:
             return f"this session runs on the unattended {self.platform} surface"
+        if self.self_started:
+            return SELF_STARTED
         if self.presence_unknown:
             return PRESENCE_UNKNOWN
         if self.host_blind:
@@ -926,6 +931,8 @@ class RunContext:
         return None
 
 
+SELF_STARTED = ("Hermes started this turn by itself (a background process, a delegation or a Kanban card "
+                "finished)")
 PRESENCE_UNKNOWN = ("this Hermes version does not say whether a person is present, so writes are refused; "
                     "update the plugin")
 
@@ -949,6 +956,22 @@ def _finite_turn() -> Optional[bool]:
         return None
 
 
+def _self_started(ctx) -> bool:
+    """Whether Hermes, not a person, started this turn (`ctx.turn_origin()`; an older Hermes may lack it). A
+    person's message that joins the turn makes the answer None again."""
+    # Private on purpose: `ctx.turn_origin()` is None in a subagent, whoever started the turn it works
+    # for. Hermes' own approval rule reads the bound turn, which a subagent shares.
+    try:
+        from gateway.session_context import bound_turn_origin
+    except Exception:
+        bound_turn_origin = None
+    try:
+        return any(read is not None and read() is not None
+                   for read in (getattr(ctx, "turn_origin", None), bound_turn_origin))
+    except Exception:
+        return True
+
+
 def run_context_from(ctx) -> RunContext:
     """Read the signals Hermes' approval gate reads, through `ctx` where it offers them."""
     cron = False
@@ -966,7 +989,8 @@ def run_context_from(ctx) -> RunContext:
     import os
     in_host = _truthy(os.environ.get(HOST_PROCESS_ENV))
     blind = in_host and not single and (platform or "").strip().lower() in HOST_BLIND_SURFACES
-    return RunContext(cron, single, platform, host_blind=blind, presence_unknown=finite is None)
+    return RunContext(cron, single, platform, host_blind=blind, presence_unknown=finite is None,
+                      self_started=_self_started(ctx))
 
 
 class ApprovalTickets:
@@ -1098,6 +1122,10 @@ def action_precheck(get_setting: SettingGetter, run: RunContext) -> Optional[dic
         return _refusal("unattended", f"Coolify actions need a person to approve them, and {reason}. "
                                       "Nothing was sent to Coolify. Reads (coolify_overview, coolify_deployments) "
                                       "still work, and Coolifybrücke's own buttons still act.")
+    if reason == SELF_STARTED:
+        return _refusal("unattended", f"Coolify actions need a person to approve them, and {reason}. Nothing was "
+                                      "sent to Coolify. Ask the user to confirm in a message, then call "
+                                      "coolify_action again. Reads still work.")
     if reason:
         consequence = ("so it refuses actions from the CLI (set plugins.isolation to in_process to "
                        "approve them there)." if getattr(run, "host_blind", False) and not (
@@ -1168,7 +1196,8 @@ def make_action_gate(get_setting: SettingGetter, get_secret: SecretGetter, run_c
             return {"action": "block", "message": _block_text(error.to_dict())}
         except Exception as error:  # fail closed
             return {"action": "block", "message": _block_text(_refusal("internal", type(error).__name__ + "."))}
-        rule_key = f"coolify_action:{act.spec.kind}:{act.target.uuid}"
+        rule_key = ":".join(["coolify_action", act.spec.kind, act.target.uuid,
+                             *(act.request.json_body or {}).values()])  # a rollback's version
         message = act.approval_text()
         if is_protected(get_setting, act.target.environment):
             if not _as_bool(get_setting(PROTECTED_SWITCH, False), False):
@@ -1959,18 +1988,20 @@ def tick_report(get_setting: SettingGetter, get_secret: SecretGetter, *, peek: b
     host = _branches().host_of(ctx.connection.base_url) or ctx.connection.base_url
     try:
         snap = ctx.snapshot(refresh=True)
-        items = list(snap.get("attention") or [])
+        items = list(snap.get("attention") or []) + alerts.unchecked_items(snap)
+        items += alerts.out_of_sight_items([a for k, a in ((state or {}).get("open") or {}).items()
+                                            if _fleet().out_of_sight(snap, k)])
+        unread = lambda k: _fleet().unread(snap, k)  # noqa: E731
         held = [u for u, row in (snap.get("fleet") or {}).items() if (row or {}).get("state") in ("deploying", "failing")]
     except Exception as error:
         failure = _failure(error)
         if failure["error"] not in ("unreachable", "unauthorized", "unavailable"):
             return "", {"ok": False, **failure}  # rate limited or a bug: no verdict, state unchanged
         kind = "unauthorized" if failure["error"] == "unauthorized" or "401" in failure["message"] else "unreachable"
-        items = [alerts.unreachable_item(kind, failure["message"])]
-        items += [{**v, "key": k} for k, v in ((state or {}).get("open") or {}).items() if k != "coolify_unreachable:-"]
-        held = []
-    confirm = {sig.id: sig.confirm for sig in _fleet().SIGNALS}
-    new, recovered, nxt = alerts.diff(items, state, key=key, held=held, confirm=confirm, now=now)
+        items, held = [alerts.unreachable_item(kind, failure["message"])], []
+        unread = lambda k: True  # noqa: E731
+    confirm = {sig.id: sig.confirm for sig in _fleet().SIGNALS} | {"unchecked": alerts.UNCHECKED_CONFIRM}
+    new, recovered, nxt = alerts.diff(items, state, key=key, held=held, confirm=confirm, unread=unread, now=now)
     if not peek:
         alerts.save_state(path, nxt)
     facts = {"ok": True, "first_run": state is None, "open": len(nxt["open"]), "new": len(new),

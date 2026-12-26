@@ -51,7 +51,7 @@ def test_page_version_matches_manifest():
 
 
 @pytest.fixture(scope="module")
-def page_dir(tmp_path_factory):
+def page_dir(tmp_path_factory, actions_json):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not on PATH")
@@ -61,6 +61,7 @@ def page_dir(tmp_path_factory):
         js = js.replace(f"from '{module}'", "from './harness.mjs'")
     work = tmp_path_factory.mktemp("coolify-write-path")
     (work / "plugin.mjs").write_text(js, encoding="utf-8")
+    (work / "actions.json").write_text(actions_json, encoding="utf-8")
     shutil.copy(HERE / "desktop_page_harness.mjs", work / "harness.mjs")
     shutil.copy(HERE / "desktop_write_path.mjs", work / "cases.mjs")
     return node, work

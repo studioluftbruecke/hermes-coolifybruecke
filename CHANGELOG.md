@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.3.2
+
+Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads. Then switch the
+plugin's agent half off and on in **Capabilities → Plugins**. If the page still behaves as before,
+restart Hermes once.
+
+- A failed read of Coolify is no longer taken for good news. The alert job does not send "Recovered"
+  for something it could not check, nor the same alert again afterwards. The overview, the summary row
+  and the status-bar chip say what could not be checked instead of giving the all-clear.
+- That also holds when the read-only token stops working beside a limited API token, and when the token
+  in use sees less than before: the alert job names the open problems it can no longer check.
+- While Coolify does not give the project and environment names, the Apps list shows those apps under
+  "environment unknown" instead of leaving them out.
+- When the same read fails in two alert runs in a row, the alert job says so once: "Could not check
+  apps", and later "Checked again: apps".
+- The summary row counts running apps and names the stopped ones. Stopped apps counted as healthy.
+- In the Apps list each environment header now belongs to the rows below it: a line and space above it,
+  none below. It names its unit ("staging · 10 apps") and has a tooltip. The headers of Services and
+  databases and of Pipelines look the same.
+- A server without metrics now says which switch is off in Coolify. The page said "Sentinel is off"
+  also when Sentinel was running and only Metrics was off. The overview, the `@coolify:server/`
+  reference and the capability report say the same.
+- The page's server code follows an update without a Hermes restart. Until now the page could keep
+  running the old code, fixes included, until Hermes restarted.
+- Passwords and tokens in build logs are masked in more of the ways a log writes them: with colour
+  codes in between, in quotes with a space inside, in a URL whose password holds an `@` or a slash
+  (both at once in a database URL; in a web address only one of the two),
+  as `'KEY' => 'value'` and as a Dockerfile's `ENV KEY value`.
+- The environment variables that Coolify 4.0 to 4.3 writes into the build log as one base64 text are
+  masked in the quoting Coolify uses there. Until now that text could reach the model. The same holds
+  for the other known formats inside `bash -c '...'` and in JSON.
+- One very long log line or commit message no longer freezes Hermes. A line over 4,000 characters is
+  cut before it is searched, and what the cut leaves half visible is masked or dropped. A known failure after
+  the cut is still recognised.
+- A running or queued deployment now shows its **Cancel** button. It was missing from every row.
+- "Allow for this session" or "Always" on a rollback now covers that one version only. A rollback to
+  another version asks again. An "Always" you gave a rollback before this update no longer counts.
+- Turns Hermes starts by itself (a background process, a delegation or a Kanban card finished) count as
+  unattended, and so do their subagents: the agent's Coolify actions are refused there without a
+  request to Coolify, and the agent asks you to confirm in a message.
+- One version number everywhere. The README, the page's server half and the bundled skill still
+  named older ones.
+
 ## 0.3.1
 
 Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads.

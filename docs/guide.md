@@ -148,6 +148,18 @@ from one signal:
 | `behind_branch` | branch ahead | warn | The app's branch has commits that are not deployed. The app badge reads "N ahead", or "ahead" when the count is unknown | Deploy |
 | `update_available` | update | info | A newer Coolify release exists | |
 
+When a read fails while others answer, what it would have shown is unknown, and every place says so:
+the overview lists it under "COULD NOT CHECK", the summary row and the status-bar chip say "Could
+not check apps" (or servers, deploys, server stats, project and environment names) instead of an all-clear. The alert job keeps
+what was open as it is, so a failed read is never a recovery. It sends "Could not check ..." when
+the same read fails in two runs in a row, and "Checked again" once it has worked in two runs.
+When the token in use sees less than before (it was replaced, limited or lost a right), the alert
+job says which open problems it can no longer check, and does not call them recovered. An app that was
+deleted looks the same to a limited token, so its problem stays open there without a further message.
+With a limited token the overview's all-clear covers "no app
+this token sees". Without Coolify's MCP server the plugin reads ten app histories per round; apps whose turn has not
+come are "not read yet".
+
 `failing` reads the team's newest 100 finished and 100 failed deployments in two MCP calls. An
 app whose newest result is older than one of those lists reaches gets one REST history read before
 it counts, and that answer is kept until the app deploys again.
@@ -283,6 +295,7 @@ Where the turn runs decides who can approve:
 | Cron jobs | Refused without asking, no request to Coolify |
 | Webhooks and the API server | Refused without asking, no request to Coolify |
 | `hermes chat -q` and `hermes -z` | Refused without asking, no request to Coolify |
+| A turn Hermes starts by itself (a background process, a delegation or a Kanban card finished), and its subagents | Refused without asking, no request to Coolify. The agent asks you to confirm in a message, and your answer makes the next call ask for approval as usual. An older Hermes may not tell plugins about these turns; its own approval settings then decide. Under `plugins.isolation: host` a subagent of such a turn is not recognised |
 
 ### Protected environments
 
@@ -306,10 +319,10 @@ at the top with a restart button for my-app-staging"); the page and the agent ed
 
 | Widget | Shows | Needs |
 | --- | --- | --- |
-| `summary` | What needs you: one chip per signal with its count; a click filters the Apps list. One green line ("28 apps healthy, last deploy 12 min ago") when nothing does. Offers "Redeploy N apps with changed env" | `read` |
+| `summary` | What needs you: one chip per signal with its count; a click filters the Apps list. One green line ("26 apps running, 2 stopped, last deploy 12 min ago") when nothing does. Offers "Redeploy N apps with changed env" | `read` |
 | `deployments` | Latest deploys of every environment, successes included, newest first: status, app, environment, commit message, trigger, age, duration. A failed row offers **Diagnose** (the card opens in place) and **Roll back** to the last good deploy; a failure that a later success replaced is dimmed | `read` |
 | `resources` | Apps of every environment, grouped by environment, with filter chips, deployed commit and its age, signal badges, **Deploy** and **Restart**; services and databases in a second group. A protected environment shows a lock. Apps of one repository in two environments show as a pipeline pair. With more than one server, each row names its server and a server switch (**All servers** and each name) sits next to the environment switch; the `server` setting pins the widget to one server | `read` |
-| `servers` | One card per server: how many resources run on it, then CPU, RAM, disk, load and network (in and out), each a value over an area chart, with deploy ticks, hover, peak and a disk estimate; one range switch (1 h, 6 h, 24 h, 7 d) for all servers | a team-wide `read` token (stats: MCP and Sentinel metrics on) |
+| `servers` | One card per server: how many resources run on it, then CPU, RAM, disk, load and network (in and out), each a value over an area chart, with deploy ticks, hover, peak and a disk estimate; one range switch (1 h, 6 h, 24 h, 7 d) for all servers | a team-wide `read` token (stats: MCP on, and Sentinel and Metrics on for the server; a card without stats says which of the two is off) |
 | `quick_actions` | Pinned buttons, each one action on one resource | the API token's `deploy` |
 | `notebook` | Your instance notebook | nothing |
 | `chat` | Ask about what you are looking at | nothing |
@@ -445,7 +458,7 @@ One snapshot reads, in parallel: `GET /servers` per token (to tell limited from 
 `/applications`, `/services`, `/databases`, `/deployments` (the running queue), `/projects` and
 one `/projects/{uuid}` per project (environment names; reused for 10 minutes unless a resource
 sits in an environment they do not name), and through Coolify's MCP endpoint
-`get_server_metrics` per server with Sentinel metrics on and two `list_deployments` calls
+`get_server_metrics` per server with Sentinel and Metrics on and two `list_deployments` calls
 (`status=finished` and `status=failed`, 100 rows each). An app past the edge of those lists, or a
 failing app whose last good deploy is older than them, gets one REST history read (at most 5 per
 snapshot), kept until it deploys again. Without MCP the snapshot still answers: it reads each app's

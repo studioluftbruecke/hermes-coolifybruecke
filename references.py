@@ -124,8 +124,6 @@ def render_server(server: dict, server_line: str, resources: Optional[list[dict]
                   listing: Optional[list[str]] = None, unknown: int = 0, cause: str = "") -> str:
     """One server's state and load, then how many resources run on it and their names."""
     lines = [f"server {server.get('name')} (uuid {server.get('uuid')})", server_line.lstrip("- ")]
-    if server.get("metrics_enabled") is False:
-        lines.append("Sentinel metrics are off here, so there is no load history.")
     if resources is not None:
         lines.append(f"runs {counts}" + (":" if listing else ""))
         lines += [f"- {x}" for x in listing or []]
