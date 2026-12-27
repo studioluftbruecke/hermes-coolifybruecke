@@ -232,7 +232,7 @@ COOLIFY_OVERVIEW = {
         "properties": {
             "project": {"type": "string", "description": "Only resources whose project name contains this."},
             "environment": {"type": "string", "description": "Only resources whose environment name contains this, e.g. staging."},
-            "server": {"type": "string", "description": "Only resources on this server: its name or uuid, e.g. app-1. "
+            "server": {"type": "string", "description": "Only resources on this server: its name or uuid, e.g. node-1. "
                                                         "Part of a name works when it fits one server."},
             "refresh": {"type": "boolean", "description": "Ignore the 10 s cache and read again."},
         },
@@ -750,7 +750,7 @@ def diagnose_report(args: dict, get_setting: SettingGetter, get_secret: SecretGe
             get_secret(caps_mod.READ_SETTING),
         )
     except caps_mod.ConfigError as error:
-        return diag._paste_answer("not_configured", f"I cannot fetch logs: {error}")
+        return diag._paste_answer("not_configured", str(error))
     logs, meta = diag.fetch_deployment_log(connection, uuid, transport=transport)
     if logs is None:
         return meta
@@ -797,7 +797,7 @@ def api_diagnose(get_setting: SettingGetter, get_secret: SecretGetter, request: 
                 get_secret(caps_mod.READ_SETTING),
             )
         except caps_mod.ConfigError as error:
-            return 200, _with_hint(diag._paste_answer("not_configured", f"I cannot fetch logs: {error}"))
+            return 200, _with_hint(diag._paste_answer("not_configured", str(error)))
         logs, meta = diag.fetch_deployment_log(connection, uuid, transport=transport)
         if logs is None:
             return (400 if meta.get("error") == "invalid_uuid" else 200), meta

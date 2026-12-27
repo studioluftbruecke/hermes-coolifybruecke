@@ -39,9 +39,9 @@ def item(key, title, severity="bad", fix=None, uuid=None):
 
 def test_an_item_is_announced_once_and_recovers_once(m):
     a = m.alerts
-    failing = item("failing:app-1", "shop (staging) failed its last deploy", fix="rollback", uuid="app-1")
+    failing = item("failing:app-shop", "shop (staging) failed its last deploy", fix="rollback", uuid="app-shop")
     new, rec, state = a.diff([failing], None, key="k", now=10.0)
-    assert [x["key"] for x in new] == ["failing:app-1"] and rec == []
+    assert [x["key"] for x in new] == ["failing:app-shop"] and rec == []
     assert a.render(new, rec, host="coolify.example.test") == (
         "Coolifybrücke · coolify.example.test\n✗ shop (staging) failed its last deploy → Roll back\n")
     new, rec, state = a.diff([failing], state, key="k", now=20.0)
@@ -54,16 +54,16 @@ def test_an_item_is_announced_once_and_recovers_once(m):
 
 def test_an_item_stays_open_while_its_app_deploys_or_fails(m):
     a = m.alerts
-    failing = item("failing:app-1", "shop failed", uuid="app-1")
+    failing = item("failing:app-shop", "shop failed", uuid="app-shop")
     _, _, state = a.diff([failing], None, key="k")
-    new, rec, state = a.diff([], state, key="k", held=["app-1"])  # a redeploy is running
-    assert new == [] and rec == [] and "failing:app-1" in state["open"]
+    new, rec, state = a.diff([], state, key="k", held=["app-shop"])  # a redeploy is running
+    assert new == [] and rec == [] and "failing:app-shop" in state["open"]
     new, rec, state = a.diff([], state, key="k", held=[])
     assert [x["title"] for x in rec] == ["shop failed"]
-    ahead = item("behind_branch:app-1", "shop: main is ahead", severity="warn", uuid="app-1")
+    ahead = item("behind_branch:app-shop", "shop: main is ahead", severity="warn", uuid="app-shop")
     _, _, state = a.diff([ahead], state, key="k")
-    new, rec, state = a.diff([failing], state, key="k", held=["app-1"])  # its deploy failed: still ahead
-    assert [x["key"] for x in new] == ["failing:app-1"] and rec == []
+    new, rec, state = a.diff([failing], state, key="k", held=["app-shop"])  # its deploy failed: still ahead
+    assert [x["key"] for x in new] == ["failing:app-shop"] and rec == []
     new, rec, state = a.diff([], state, key="k", held=[])  # the head deployed: both clear
     assert sorted(x["title"] for x in rec) == ["shop failed", "shop: main is ahead"]
 
@@ -138,13 +138,13 @@ def test_tick_on_an_unreachable_coolify_says_so_once_and_keeps_open_items(m, tmp
     snap_mod = sys.modules[m.pkg.__name__ + ".snapshot"]
     caps = sys.modules[m.pkg.__name__ + ".capabilities"]
     key = caps.connection_from_settings(ts.BASE, "tok-read", None).base_url
-    a.save_state(path, {"key": key, "open": {"failing:app-1": {"title": "shop failed", "resource_uuid": "app-1"}},
+    a.save_state(path, {"key": key, "open": {"failing:app-shop": {"title": "shop failed", "resource_uuid": "app-shop"}},
                         "checked": 1})
     down = ts.Instance({"tok-read": "teamwide"}, unreachable=True)
     kw = dict(transport=down, cache_file=None, data_dir=tmp_path)
     text, facts = m.pkg.tick_report(ts.settings(), ts.secrets("tok-read", None), cache=snap_mod.SnapshotCache(), **kw)
     assert text.splitlines()[1:] == ["✗ Coolify is not reachable"]
-    assert set(json.loads(path.read_text())["open"]) == {"failing:app-1", "coolify_unreachable:-"}
+    assert set(json.loads(path.read_text())["open"]) == {"failing:app-shop", "coolify_unreachable:-"}
     text, _ = m.pkg.tick_report(ts.settings(), ts.secrets("tok-read", None), cache=snap_mod.SnapshotCache(), **kw)
     assert text == ""
 

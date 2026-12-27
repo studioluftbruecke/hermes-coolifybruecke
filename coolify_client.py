@@ -74,7 +74,7 @@ def gate_refusal(payload: Any) -> Optional[str]:
     with the text `Forbidden`)."""
     if isinstance(payload, dict):
         return _GATE_REFUSALS.get(str(payload.get("message") or "").strip().lower())
-    said = str(payload or "").strip().replace("\n", " ")[:60]
+    said = _message(payload).strip().replace("\n", " ")[:60]
     quoted = f' "{said}"' if said else ""
     return (f"the address answered HTTP 403{quoted} instead of Coolify's API: a proxy or firewall in front "
             "of Coolify refuses this machine (an IP allow-list, for example); the token was never checked")
@@ -186,6 +186,8 @@ def normalize_base_url(raw: str) -> str:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("the Coolify URL must start with http:// or https:// and name a host")
+    if "@" in parsed.netloc:
+        raise ValueError("the Coolify URL must not hold a user name or password")
     return url
 
 
@@ -204,10 +206,15 @@ def _decode(body: bytes) -> Any:
         return text
 
 
+_WEB_PAGE = re.compile(r"^\s*<|<(!doctype|html)\b", re.IGNORECASE)
+
+
 def _message(payload: Any) -> str:
+    """What the answer says, for a person: never the markup of a web page."""
     if isinstance(payload, dict):
         return str(payload.get("message") or payload.get("error") or "")[:300]
-    return str(payload or "")[:300]
+    said = str(payload or "")
+    return "" if _WEB_PAGE.search(said) else said[:300]
 
 
 def retry_after_seconds(headers: Optional[Mapping[str, str]]) -> Optional[int]:
@@ -232,7 +239,7 @@ def redirect_target(headers: Optional[Mapping[str, str]]) -> str:
     for name, value in (headers or {}).items():
         if name.lower() == "location" and str(value).strip():
             parts = urllib.parse.urlsplit(str(value).strip())
-            shown = f"{parts.scheme}://{parts.netloc}{parts.path}" if parts.netloc else parts.path
+            shown = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}" if parts.netloc else parts.path
             return shown[:120]
     return "an address it did not name"
 
@@ -349,6 +356,10 @@ class CoolifyClient:
                 raise CoolifyError(ErrorKind.UNREACHABLE, WEB_PAGE_NOTE, status=response.status,
                                    method=method, path=shown_path, sent=False)
             return payload
+        if response.status == 404 and isinstance(payload, str):  # Coolify's API answers in JSON
+            raise CoolifyError(ErrorKind.UNREACHABLE, "the address answered HTTP 404 without Coolify's API behind it: "
+                               "Coolify is stopped behind a proxy, or the URL is wrong", status=404,
+                               method=method, path=shown_path, sent=False)
         raise error_for_status(response.status, payload, method, shown_path, response.headers)
 
     def get(self, path: str, params: Optional[Mapping[str, Any]] = None) -> Any:

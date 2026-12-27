@@ -252,7 +252,7 @@ The tools form the toolset `coolifybruecke`. Name it to limit a run to them
 | Tool | What it does |
 | --- | --- |
 | `coolify_capabilities` | Instance version and available update, each token's rights and scope and what it sees, the features your setup unlocks and those it does not (with the reason and what would unlock them), the protected environments, warnings |
-| `coolify_overview` | One compact snapshot. It opens with "NEEDS YOU", the attention list worst first, each item with its fix. Then servers with current CPU, RAM, disk, load and network; deployments running now; the latest 8 finished or failed deploys of every environment, with trigger and whether a later deploy fixed a failure; every application, service and database with project, environment, status and domain. Filters by project, environment or server (`server=app-1`: its name, uuid, or a part of the name that fits one server); with a server filter the answer lists every resource on that server right after NEEDS YOU. Cached for 10 seconds |
+| `coolify_overview` | One compact snapshot. It opens with "NEEDS YOU", the attention list worst first, each item with its fix. Then servers with current CPU, RAM, disk, load and network; deployments running now; the latest 8 finished or failed deploys of every environment, with trigger and whether a later deploy fixed a failure; every application, service and database with project, environment, status and domain. Filters by project, environment or server (`server=node-1`: its name, uuid, or a part of the name that fits one server); with a server filter the answer lists every resource on that server right after NEEDS YOU. Cached for 10 seconds |
 | `coolify_deployments` | Deployment history of one application (by name or id), or the details of one deployment. Never includes build logs |
 | `coolify_diagnose` | A failed deployment's log, pasted by you or fetched by deployment UUID (needs `read:sensitive`), classified against a catalogue of common self-hosting failures: the class, a confidence, the evidence line numbers, a likely fix and the relevant log lines |
 | `coolify_action` | One lifecycle action: `deploy`, `force_deploy`, `restart`, `start`, `stop`, `cancel` (a queued or running deployment) or `rollback` (needs `params.commit`). Returns Coolify's answer and the deployment id where Coolify creates one |
@@ -434,8 +434,9 @@ layout}` saves the page's edit and answers 409 with the current layout when it c
 `POST /layout/preset` with `{preset, params?, placement?, expected_version?}` applies a preset. `GET
 /notes` (`?max_chars=N`) returns the notebook, newest entries first within the cap; `POST /notes`
 with `{text, topic?}` adds your entry. `POST /diagnose` with `{log_text}` (a pasted log) or
-`{deployment_uuid}` (fetched only with a `read:sensitive` token; otherwise the answer asks for a
-paste) returns the diagnosis card the page shows, with secrets masked. `GET /alerts` reads the alert
+`{deployment_uuid}` (fetched only with a `read:sensitive` token) returns the diagnosis card the page
+shows, with secrets masked. When the log cannot be read, the answer has `paste_instead`, the `reason`
+and an `advice` on what to do next. `GET /alerts` reads the alert
 job back (on or off, schedule, delivery, last check, open items) from `hermes cron list --all` and
 `alerts-state.json`, without a Coolify request.
 

@@ -107,7 +107,7 @@ class Coolify:
             return self.answer(200, {"count": 0, "deployments": []})
         if path.startswith("/applications/"):
             found = [a for a in apps if a["uuid"] == path.split("/")[2]]
-            return self.answer(200, {**found[0], "destination": {"server": {"name": "app-1"}}}) if found else \
+            return self.answer(200, {**found[0], "destination": {"server": {"name": "node-1"}}}) if found else \
                 self.answer(404, {"message": "Not found."})
         return self.answer(404, {"message": "Not found."})
 
@@ -266,7 +266,7 @@ def test_the_confirm_reuses_the_dry_runs_view_of_the_action_token(host):
     fake = Coolify(host)
     request = {"kind": "restart", "target": "shop-staging"}
     status, plan = host.api_action(settings, secrets, {**request, "dry_run": True}, transport=fake)
-    assert status == 200 and plan["target"]["environment"] == "staging" and plan["target"]["server"] == "app-1"
+    assert status == 200 and plan["target"]["environment"] == "staging" and plan["target"]["server"] == "node-1"
     reads = fake.count("GET")
     status, sent = host.api_action(settings, secrets, request, transport=fake)
     assert status == 200 and sent["ok"] and sent["sent"]

@@ -1,5 +1,5 @@
 {
- "_source": "Shapes from Coolify 4.6.0 (recorded from a live instance); every value synthetic. 0.1.0: list_deployments:finished rows and git sources added (synthetic). 0.3.0: the server per resource as Coolify 4.7.6 embeds it (destination.server and additional_servers on applications and databases, server on services), trimmed to uuid and name; `multiserver` is a synthetic instance with servers app-1 and app-10.",
+ "_source": "Shapes from Coolify 4.6.0 (recorded from a live instance); every value synthetic. 0.1.0: list_deployments:finished rows and git sources added (synthetic). 0.3.0: the server per resource as Coolify 4.7.6 embeds it (destination.server and additional_servers on applications and databases, server on services), trimmed to uuid and name; `multiserver` is a synthetic instance with servers node-1 and node-10.",
  "teamwide": {
   "rest": {
    "GET /api/v1/servers": [
@@ -551,8 +551,8 @@
     200,
     [
      {
-      "uuid": "srv-app1",
-      "name": "app-1",
+      "uuid": "srv-node1",
+      "name": "node-1",
       "description": null,
       "is_coolify_host": false,
       "is_reachable": true,
@@ -565,8 +565,8 @@
       }
      },
      {
-      "uuid": "srv-app10",
-      "name": "app-10",
+      "uuid": "srv-node10",
+      "name": "node-10",
       "description": null,
       "is_coolify_host": false,
       "is_reachable": true,
@@ -596,8 +596,8 @@
        "name": "default",
        "server_id": 1,
        "server": {
-        "uuid": "srv-app1",
-        "name": "app-1"
+        "uuid": "srv-node1",
+        "name": "node-1"
        }
       },
       "additional_servers": []
@@ -615,8 +615,8 @@
        "name": "default",
        "server_id": 1,
        "server": {
-        "uuid": "srv-app10",
-        "name": "app-10"
+        "uuid": "srv-node10",
+        "name": "node-10"
        }
       },
       "additional_servers": []
@@ -634,14 +634,14 @@
        "name": "default",
        "server_id": 1,
        "server": {
-        "uuid": "srv-app1",
-        "name": "app-1"
+        "uuid": "srv-node1",
+        "name": "node-1"
        }
       },
       "additional_servers": [
        {
-        "uuid": "srv-app10",
-        "name": "app-10"
+        "uuid": "srv-node10",
+        "name": "node-10"
        },
        {
         "uuid": "srv-nameless"
@@ -676,8 +676,8 @@
       "service_type": "umami",
       "server_id": 2,
       "server": {
-       "uuid": "srv-app10",
-       "name": "app-10"
+       "uuid": "srv-node10",
+       "name": "node-10"
       },
       "applications": [
        {
@@ -703,8 +703,8 @@
        "name": "default",
        "server_id": 1,
        "server": {
-        "uuid": "srv-app1",
-        "name": "app-1"
+        "uuid": "srv-node1",
+        "name": "node-1"
        }
       }
      }

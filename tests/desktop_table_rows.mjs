@@ -28,7 +28,7 @@ const FIX = {
 
 const server = (uuid, name) => ({ uuid, name, reachable: true, usable: true, metrics_enabled: false, metrics: null })
 const res = (uuid, name, kind, environment, extra) => ({
-  uuid, name, kind, project: 'Demo', environment, status: 'running:healthy', servers: ['app-1'], ...(extra || {})
+  uuid, name, kind, project: 'Demo', environment, status: 'running:healthy', servers: ['node-1'], ...(extra || {})
 })
 const good = { state: 'ok', last_good: { commit: 'abc1234def56', created_at: iso(90000), finished_at: iso(60000) } }
 
@@ -65,7 +65,7 @@ function makeFakeDocument() {
 function boot(opts) {
   const snapshot = {
     ok: true, taken_at: iso(2000),
-    servers: opts.servers || [server('srv1', 'app-1')],
+    servers: opts.servers || [server('srv1', 'node-1')],
     resources: opts.resources || [],
     fleet: opts.fleet || {},
     deployments: { running: opts.running || [] },
@@ -88,7 +88,7 @@ function boot(opts) {
       if (p === '/actions' && method === 'POST') {
         const body = init && init.body || {}
         const r = (opts.resources || []).find(x => x.uuid === body.target) || { uuid: body.target, name: body.target, environment: 'staging', kind: 'application' }
-        return { ok: true, kind: body.kind, label: 'Deploy', confirm_text: 'deploy ' + r.name, target: { uuid: r.uuid, name: r.name, environment: r.environment, server: 'app-1', kind: r.kind } }
+        return { ok: true, kind: body.kind, label: 'Deploy', confirm_text: 'deploy ' + r.name, target: { uuid: r.uuid, name: r.name, environment: r.environment, server: 'node-1', kind: r.kind } }
       }
       if (p === '/layout' && path.includes('availability')) return { ok: true, availability: [] }
       if (p === '/layout') return layout
@@ -221,19 +221,19 @@ const cases = {
   apps_striping_reindexes_on_filter() {
     boot({
       pairs: false,
-      servers: [server('srv1', 'app-1'), server('srv2', 'app-10')],
+      servers: [server('srv1', 'node-1'), server('srv2', 'node-10')],
       resources: [
-        res('a1', 'aaa', 'application', 'production', { servers: ['app-1'] }),
-        res('a2', 'bbb', 'application', 'production', { servers: ['app-10'] }),
-        res('a3', 'ccc', 'application', 'production', { servers: ['app-1'] }),
-        res('a4', 'ddd', 'application', 'production', { servers: ['app-10'] })
+        res('a1', 'aaa', 'application', 'production', { servers: ['node-1'] }),
+        res('a2', 'bbb', 'application', 'production', { servers: ['node-10'] }),
+        res('a3', 'ccc', 'application', 'production', { servers: ['node-1'] }),
+        res('a4', 'ddd', 'application', 'production', { servers: ['node-10'] })
       ]
     })
     return h.settle().then(async () => {
       const allRows = () => rowInfo(h.all(n => n.type === 'div' && n.props['data-cc-app']))
       const before = allRows()
       const sw = h.all(n => n.props['data-cc-server-switch'] !== undefined)[0]
-      const btn = h.all(n => n.type === 'button' && h.text(n).trim() === 'app-1', [sw])[0]
+      const btn = h.all(n => n.type === 'button' && h.text(n).trim() === 'node-1', [sw])[0]
       h.click(btn)
       await h.settle()
       const after = allRows()

@@ -144,8 +144,8 @@ def test_row_actions_defaults_carry_start_and_stop(lay):
 
 
 def test_the_server_prop_pins_apps_to_one_server_and_no_preset_sets_it(lay):
-    widget = lay.validate_widget({"id": "r", "type": "resources", "props": {"server": " app-1 "}})
-    assert widget.props == {"server": "app-1"}
+    widget = lay.validate_widget({"id": "r", "type": "resources", "props": {"server": " node-1 "}})
+    assert widget.props == {"server": "node-1"}
     assert "props.server must be text" in errors_of(lay, lay.validate_widget,
                                                     {"id": "r", "type": "resources", "props": {"server": 1}})
     assert "server" not in lay.TYPES["servers"].props_schema  # the Servers widget keeps its `servers` list

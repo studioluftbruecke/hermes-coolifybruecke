@@ -26,20 +26,20 @@ const res = (uuid, name, kind, environment, servers, extra) => ({
 })
 const good = { state: 'ok', last_good: { commit: 'abc1234def', created_at: iso(90000), finished_at: iso(60000) } }
 
-// Synthetic, as in fixtures/snapshot.json `multiserver`: app-1 and app-10 (a name that contains the
+// Synthetic, as in fixtures/snapshot.json `multiserver`: node-1 and node-10 (a name that contains the
 // other), one app on each, one on both, a service, a database, one row Coolify did not name, and a
 // pipeline pair split over the two servers.
 const MULTI = {
-  servers: [server('srvapp1', 'app-1'), server('srvapp10', 'app-10')],
+  servers: [server('srvnode1', 'node-1'), server('srvnode10', 'node-10')],
   resources: [
-    res('appone', 'web-one', 'application', 'production', ['app-1']),
-    res('appten', 'web-ten', 'application', 'production', ['app-10']),
-    res('appboth', 'web-both', 'application', 'staging', ['app-1', 'app-10']),
+    res('appone', 'web-one', 'application', 'production', ['node-1']),
+    res('appten', 'web-ten', 'application', 'production', ['node-10']),
+    res('appboth', 'web-both', 'application', 'staging', ['node-1', 'node-10']),
     res('applost', 'web-lost', 'application', 'staging', []),
-    res('svcstats', 'stats', 'service', 'production', ['app-10']),
-    res('dbmain', 'main-db', 'database', 'production', ['app-1']),
-    res('pipeprod', 'shop-prod', 'application', 'production', ['app-1'], { git_repository: 'acme/shop' }),
-    res('pipestag', 'shop-stag', 'application', 'staging', ['app-10'], { git_repository: 'acme/shop' })
+    res('svcstats', 'stats', 'service', 'production', ['node-10']),
+    res('dbmain', 'main-db', 'database', 'production', ['node-1']),
+    res('pipeprod', 'shop-prod', 'application', 'production', ['node-1'], { git_repository: 'acme/shop' }),
+    res('pipestag', 'shop-stag', 'application', 'staging', ['node-10'], { git_repository: 'acme/shop' })
   ],
   fleet: { pipeprod: good, pipestag: good }
 }
@@ -115,18 +115,18 @@ const cases = {
     return h.settle().then(() => {
       const seen = { text: serverText(), switch: switchButtons(), pairs: pairs(), rows: sorted(rows()) }
       const ok = same(seen.text, {
-        appone: 'app-1', appten: 'app-10', appboth: 'app-1 + app-10', svcstats: 'app-10', dbmain: 'app-1',
-        pipeprod: 'app-1', pipestag: 'app-10'
-      }) && same(seen.switch, ['All servers', 'app-1', 'app-10']) && seen.pairs.length === 1 && seen.rows.length === 8
+        appone: 'node-1', appten: 'node-10', appboth: 'node-1 + node-10', svcstats: 'node-10', dbmain: 'node-1',
+        pipeprod: 'node-1', pipestag: 'node-10'
+      }) && same(seen.switch, ['All servers', 'node-1', 'node-10']) && seen.pairs.length === 1 && seen.rows.length === 8
       return { ok, ...seen }
     })
   },
   switch_filters_and_hides_pairs() {
     boot(MULTI)
     return h.settle().then(async () => {
-      await pick('app-1')
+      await pick('node-1')
       const one = { rows: sorted(rows()), text: serverText(), pairs: pairs(), note: unknownNote() }
-      await pick('app-10')
+      await pick('node-10')
       const ten = { rows: sorted(rows()) }
       await pick('All servers')
       const back = { rows: rows().length, pairs: pairs().length, note: unknownNote() }
@@ -141,7 +141,7 @@ const cases = {
     h.setHash('#/coolifybruecke')
     boot(MULTI)
     return h.settle().then(async () => {
-      await pick('app-1')
+      await pick('node-1')
       const before = Boolean(rowOf('appten'))
       h.setHash('#/coolifybruecke?app=appten')
       await h.settle()
@@ -151,7 +151,7 @@ const cases = {
     })
   },
   server_prop_pins_the_widget() {
-    boot({ ...MULTI, appsProps: { server: 'APP-10' } })
+    boot({ ...MULTI, appsProps: { server: 'NODE-10' } })
     return h.settle().then(() => {
       const seen = { rows: sorted(rows()), switch: switchButtons(), text: serverText(), note: unknownNote(), pairs: pairs() }
       const ok = same(seen.rows, ['appboth', 'appten', 'pipestag', 'svcstats']) && seen.switch === null && same(seen.text, {}) &&
@@ -184,7 +184,7 @@ const cases = {
     boot({ servers: MULTI.servers, resources, servers_widget: true })
     return h.settle().then(() => {
       const seen = { text: serverText(), switch: switchButtons(), rows: rows().length, counts: counts() }
-      const ok = same(seen.text, {}) && seen.switch === null && seen.rows === 8 && same(seen.counts, { srvapp1: null, srvapp10: null })
+      const ok = same(seen.text, {}) && seen.switch === null && seen.rows === 8 && same(seen.counts, { srvnode1: null, srvnode10: null })
       return { ok, ...seen }
     })
   },
@@ -204,7 +204,7 @@ const cases = {
     boot({ ...MULTI, servers_widget: true })
     return h.settle().then(() => {
       const seen = counts()
-      const ok = same(seen, { srvapp1: '4 resources', srvapp10: '4 resources' })
+      const ok = same(seen, { srvnode1: '4 resources', srvnode10: '4 resources' })
       return { ok, counts: seen }
     })
   },

@@ -24,9 +24,9 @@ SCOPED = {"message": "This API token is limited to selected projects, environmen
 APPS = {
     "app-stg": {"uuid": "app-stg", "name": "shop-web-staging", "environment_id": 11, "status": "running:healthy",
                 "fqdn": "https://staging.shop.example.test",
-                "destination": {"server": {"name": "app-1"}}},
+                "destination": {"server": {"name": "node-1"}}},
     "app-prod": {"uuid": "app-prod", "name": "shop-web", "environment_id": 12, "status": "running:healthy",
-                 "fqdn": "https://shop.example.test", "destination": {"server": {"name": "app-1"}}},
+                 "fqdn": "https://shop.example.test", "destination": {"server": {"name": "node-1"}}},
 }
 SERVICES = {"svc-stg": {"uuid": "svc-stg", "name": "umami-staging", "environment_id": 11, "status": "running:healthy",
                         "server": {"name": "app-2"}}}
@@ -34,11 +34,11 @@ DATABASES = {"db-stg": {"uuid": "db-stg", "name": "pg-staging", "environment_id"
                         "destination": {"server": {"name": "app-2"}}}}
 DEPLOYMENTS = {
     "dep-run": {"deployment_uuid": "dep-run", "application_uuid": "app-stg", "application_name": "shop-web-staging",
-                "status": "in_progress", "server_name": "app-1"},
+                "status": "in_progress", "server_name": "node-1"},
     "dep-done": {"deployment_uuid": "dep-done", "application_uuid": "app-stg", "application_name": "shop-web-staging",
-                 "status": "finished", "server_name": "app-1"},
+                 "status": "finished", "server_name": "node-1"},
     "dep-prod": {"deployment_uuid": "dep-prod", "application_uuid": "app-prod", "application_name": "shop-web",
-                 "status": "in_progress", "server_name": "app-1"},
+                 "status": "in_progress", "server_name": "node-1"},
 }
 
 # token -> (scoped, holds deploy)
@@ -234,7 +234,7 @@ def test_dry_run_plans_without_sending_and_names_the_target(pkg):
                                                           "dry_run": True}, transport=fake)
     assert status == 200 and body["dry_run"] and not body["sent"]
     assert body["confirm_text"] == ("restart application 'shop-web-staging' (project shop, environment staging, "
-                                    "server app-1)")
+                                    "server node-1)")
     assert body["token"]["role"] == "api" and "tok-act" not in json.dumps(body)
     assert fake.actions_sent() == []
 
@@ -342,7 +342,7 @@ def test_approved_call_runs_once_and_the_prompt_names_action_resource_environmen
     hermes = Hermes(pkg, attended(), fake)
     result = hermes.call({"kind": "restart", "target": "shop-web-staging"})
     (asked,) = hermes.asked
-    for word in ("restart", "shop-web-staging", "environment staging", "project shop", "server app-1",
+    for word in ("restart", "shop-web-staging", "environment staging", "project shop", "server node-1",
                  "/api/v1/applications/app-stg/restart".replace("/api/v1", "")):
         assert word in asked["message"], (word, asked["message"])
     assert asked["rule_key"] == "coolify_action:restart:app-stg"

@@ -3,9 +3,9 @@
 See what needs you across your [Coolify](https://coolify.io) instance, deploy with your approval,
 and let Hermes explain failed deploys.
 
-![The Coolifybrücke page in Hermes Desktop: what needs you, the latest deploys, the apps by environment and the server charts](docs/screenshot-1.png)
+![The Coolifybrücke page in Hermes: a summary with 1 failing, 1 env changed and 1 branch ahead, then the latest deploys with Cancel, Roll back and Diagnose buttons, and the start of the Apps list](docs/screenshot-1.png)
 
-Version 0.3.2. MIT. Needs Hermes 0.23.0 or later. A Studio Luftbrücke
+Version 0.3.3. MIT. Needs Hermes 0.23.0 or later. A Studio Luftbrücke
 Hermes plugin. The full reference is in [docs/guide.md](docs/guide.md).
 
 ## What it does
@@ -17,19 +17,26 @@ Hermes plugin. The full reference is in [docs/guide.md](docs/guide.md).
   agent's actions wait for Hermes' approval prompt, and runs where no one can answer are refused
   before any request reaches Coolify. Protected environments (`production` by default) stay off
   limits for the agent unless you allow it.
+
+  ![A Hermes chat asked to deploy shop-web-staging. An approval card names the app, project Shop, environment staging and server main, with the buttons Reject, Always allow and Run](docs/screenshot-5.png)
+
 - **Failed deploys, explained.** Paste a failed log and Hermes classifies it against a catalogue
   of eleven common self-hosting failures, with the evidence lines and a likely fix. Plain pattern
   matching, no model call.
+
+  ![A diagnosis card titled The build ran out of memory, with high confidence, a likely fix in plain words, and the pasted build log with the two lines that prove it marked in red](docs/screenshot-6.png)
+
 - **Your token is the permission model.** A read-only token gives a read-only Coolifybrücke. A token
   limited to staging can act only on staging. The plugin shows what your setup unlocks and why the
   rest is not available.
 - **Your layout, edited by you or Hermes.** Presets, widgets and server charts with deploy ticks.
   The page and the agent edit the same layout, and alerts can run while Desktop is closed.
+
+  ![The Servers widget with the server main over the last 6 hours: charts for CPU, RAM, disk and load, each with three small marks where a deploy ran. CPU and load jump at every mark](docs/screenshot-2.png)
+
 - **Which app runs where.** With more than one server, every app row names its server, a switch
   shows one server's apps, each server card counts its resources, and the agent answers "what runs
-  on app-1?" with `coolify_overview server=app-1`.
-
-![The Servers widget at 6 h: CPU, RAM, disk, load and network, with deploy ticks](docs/screenshot-2.png)
+  on node-1?" with `coolify_overview server=node-1`.
 
 ## Install and update
 
@@ -112,7 +119,7 @@ Then:
 3. Ask Hermes "what needs me on Coolify?" in a new chat. Without Desktop, set the values as the
    [guide](docs/guide.md#configure-without-hermes-desktop) shows and ask the same question.
 
-![Setup: two steps, the Coolify URL and the API token](docs/screenshot-4.png)
+![The page Set up Coolifybrücke with two numbered steps, both marked required: Coolify URL with the button Enter URL, and API token with the button Paste token](docs/screenshot-4.png)
 
 ## Settings
 
@@ -135,7 +142,7 @@ the rest to its `config.yaml`.
 
 Which token setups unlock what, and the tool list: [docs/guide.md](docs/guide.md).
 
-![Settings: the connection card with the token's rights, what the setup unlocks, and the Alerts card](docs/screenshot-3.png)
+![The settings page of Coolifybrücke: the connection card with the token's rights read and deploy, what is available with this setup and what is not, a warning about the token, and the Alerts card, switched off](docs/screenshot-3.png)
 
 ## Safety and disclosures
 

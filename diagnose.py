@@ -549,6 +549,20 @@ _STATUS = re.compile(r"[^a-z_ -]")
 
 PASTE_HINT = ("Paste the failed deployment's log instead and call coolify_diagnose with log_text "
               "(in Coolify: open the deployment, switch on \"Show Debug Logs\", copy the whole log).")
+HOW_TO_COPY = "In Coolify: open the deployment, switch on \"Show Debug Logs\", copy the whole log."
+OR_PASTE = "If you already have the log, you can also paste it."
+_SETTINGS = "in Settings → Plugins → Coolifybrücke"
+# What the person can do, per `error`. The page and the agent both pass this text on.
+NEXT_STEP = {
+    "logs_not_readable": f"Paste the log instead. {HOW_TO_COPY}",
+    "not_configured": f"Complete the setup {_SETTINGS}. {OR_PASTE}",
+    "unreachable": f"Check that Coolify is running and that its URL {_SETTINGS} is right, then try again. {OR_PASTE}",
+    "unauthorized": f"Check the token {_SETTINGS}, then try again. {OR_PASTE}",
+    "rate_limited": OR_PASTE,  # the reason says when to try again
+    "not_found": f"If you can open the deployment in Coolify, paste its log. {HOW_TO_COPY}",
+    "no_log": "If the deployment is still running, try again when it has ended. If Coolify shows a log, paste it.",
+}
+DEFAULT_NEXT_STEP = f"Try again in a minute, or paste the log. {HOW_TO_COPY}"
 WHY_NO_LOGS = ("Coolify returns a deployment's build log only to tokens with `read:sensitive`, and "
                "that right also exposes environment variable values to whatever holds the token. "
                "The recommended setup leaves it off and diagnoses pasted logs.")
@@ -557,12 +571,25 @@ WHY_NO_LOGS = ("Coolify returns a deployment's build log only to tokens with `re
 STOP_HINT = ("Stop investigating here. Without the build log, Coolifybrücke's facts about a failed deployment "
              "are its status, timing, server and commit (coolify_deployments); more history, overview or "
              "detail calls will not reveal the cause. Answer with those facts, say the cause is in the build "
-             "log, and ask the user to paste it.")
+             "log, and pass on the reason and the next step from `message`.")
 
 
-def _paste_answer(error: str, reason: str, **extra: Any) -> dict[str, Any]:
-    return {"ok": False, "error": error, "message": f"{reason} {PASTE_HINT}", "paste_instead": True,
+def _paste_answer(error: str, reason: str, *, why: str = "", **extra: Any) -> dict[str, Any]:
+    """`reason` and `advice` are for a person, the page prints them; `message` is the agent's."""
+    advice = NEXT_STEP.get(error, DEFAULT_NEXT_STEP)
+    said = " ".join(filter(None, (reason, why, advice)))
+    return {"ok": False, "error": error, "reason": reason, "advice": advice,
+            "message": f"{said} (A pasted log goes to coolify_diagnose as log_text.)", "paste_instead": True,
             "next": STOP_HINT, **extra}
+
+
+def _failed_read(error: Any, role: Any, **extra: Any) -> dict[str, Any]:
+    """The answer for a CoolifyError: what Coolify, or the way to it, said."""
+    kind, said = error.kind.value, error.message.rstrip(".")
+    reason = {"unreachable": f"Coolify could not be reached ({said}).",
+              "unauthorized": f"Coolify rejected the {role.word} ({said}).",
+              "rate_limited": f"{said}."}.get(kind, f"Coolify answered with an error ({said}).")
+    return _paste_answer(kind, reason, **extra)
 
 
 def fetch_deployment_log(connection: Any, deployment_uuid: str, *, transport: Any = None,
@@ -570,7 +597,7 @@ def fetch_deployment_log(connection: Any, deployment_uuid: str, *, transport: An
     """Read one deployment's `logs` with the token the routing rule picks for read:sensitive.
 
     Returns (logs, meta) on success and (None, answer) when the log cannot be read; the answer
-    tells the model to ask for a pasted log and why. Only GET requests are sent: the two
+    says why and what to do next. Only GET requests are sent: the two
     read-right probes against the token check's made-up UUID, then GET /deployments/{uuid}.
     """
     from . import capabilities as caps
@@ -581,16 +608,18 @@ def fetch_deployment_log(connection: Any, deployment_uuid: str, *, transport: An
                       "message": "deployment_uuid must be a Coolify deployment UUID (letters, digits, - and _)."}
     transport = transport or urllib_transport
     wanted = (caps.Ability.READ, caps.Ability.READ_SENSITIVE)
-    tokens, clients = [], {}
+    tokens, clients, unanswered = [], {}, []
     for slot in connection.slots:
         client = CoolifyClient(connection.base_url, slot.token, timeout=timeout, transport=transport)
         info = caps.TokenInfo(slot.role, slot.setting, fingerprint(slot.token))
+        failure = None
         for probe in caps.ABILITY_PROBES:
             if probe.ability not in wanted:
                 continue
             try:
                 info.abilities[probe.ability] = caps.probe_right(client, probe)
             except CoolifyError as error:
+                failure = error
                 if error.kind is ErrorKind.UNAUTHORIZED:
                     info.status = caps.TokenStatus.UNAUTHORIZED
                     break
@@ -600,37 +629,33 @@ def fetch_deployment_log(connection: Any, deployment_uuid: str, *, transport: An
                     break
                 else:
                     info.abilities[probe.ability] = None
+        if failure is not None and info.abilities.get(caps.Ability.READ_SENSITIVE) is None:
+            unanswered.append((failure, slot.role))
         tokens.append(info)
         clients[slot.role] = client
 
     summary = [{"role": t.role.value, "status": t.status.value,
                 "read_sensitive": t.abilities.get(caps.Ability.READ_SENSITIVE)} for t in tokens]
-    if tokens and all(t.status is caps.TokenStatus.UNREACHABLE for t in tokens):
-        return None, _paste_answer("unreachable", f"Coolify could not be reached ({tokens[0].error}).",
-                                   tokens=summary)
     first = caps.route_reads(tokens, caps.Ability.READ_SENSITIVE)
+    if first is None and unanswered:  # a check that failed does not prove a missing right
+        return None, _failed_read(*unanswered[0], tokens=summary)
     if first is None:
-        return None, _paste_answer("logs_not_readable",
-                                   "No configured Coolify token holds `read:sensitive`, so I cannot read "
-                                   f"deployment logs. {WHY_NO_LOGS}", tokens=summary)
+        return None, _paste_answer("logs_not_readable", "No configured token may read build logs (read:sensitive).",
+                                   why=WHY_NO_LOGS, tokens=summary)
     holders = [first] + [t for t in tokens if t is not first and t.holds(caps.Ability.READ_SENSITIVE)]
-    last_error = None
     for holder in holders:
         try:
             payload = clients[holder.role].get(f"/deployments/{deployment_uuid}")
         except CoolifyError as error:
-            last_error = error
             if error.kind in (ErrorKind.NOT_FOUND, ErrorKind.SCOPED_REFUSED, ErrorKind.FORBIDDEN):
+                refused = error, holder.role
                 continue
-            break
+            return None, _failed_read(error, holder.role, tokens=summary)
         if not isinstance(payload, dict) or payload.get("logs") in (None, ""):
-            return None, _paste_answer("no_log", "Coolify returned the deployment without a log "
-                                       f"(token: {holder.role.value}).", tokens=summary)
+            return None, _paste_answer("no_log", "Coolify has no log for this deployment.", tokens=summary)
         status = _STATUS.sub("", str(payload.get("status") or "").lower())[:40] or None
         return payload["logs"], {"token": holder.role.value, "deployment_status": status}
-    if last_error is not None and last_error.kind in (ErrorKind.NOT_FOUND, ErrorKind.SCOPED_REFUSED,
-                                                      ErrorKind.FORBIDDEN):
-        return None, _paste_answer("not_found", "No token with `read:sensitive` can see a deployment "
-                                   "with that UUID (wrong UUID, or outside the token's scope).", tokens=summary)
-    kind = last_error.kind.value if last_error is not None else "unknown"
-    return None, _paste_answer(kind, f"Reading the deployment failed ({last_error}).", tokens=summary)
+    if refused[0].kind is ErrorKind.FORBIDDEN:  # it names the right the token lacks
+        return None, _failed_read(*refused, tokens=summary)
+    return None, _paste_answer("not_found", "Coolify did not find this deployment (its id is wrong, it was deleted, "
+                               "or it is outside the token's projects).", tokens=summary)

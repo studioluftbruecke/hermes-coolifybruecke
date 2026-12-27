@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.3
+
+Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads. Then switch the
+plugin's agent half off and on in **Capabilities → Plugins**.
+
+- When the build log of a failed deploy cannot be read, the page now says the real reason and what to
+  do next. Until now it always said that no token may read build logs, also when Coolify was not
+  reachable, rejected the token, limited the requests, did not find the deployment or had no log for it.
+- A 404 from a proxy in front of a stopped Coolify counts as "not reachable" now. Until now it
+  read as if Coolify had answered that the app or deployment does not exist.
+- The Coolify URL may no longer hold a user name or password. Such a URL did not work in nearly every setup, and
+  the error text repeated the password.
+- A **Try again** button beside that reason reads the log again. Pasting a log stays possible.
+- Hermes names the same reason and next step in the chat, instead of always asking for a pasted log.
+- The README shows the current pages.
+
 ## 0.3.2
 
 Update both halves: the plugin where Hermes runs and the one Hermes Desktop loads. Then switch the
@@ -64,7 +80,7 @@ Update both halves: the plugin where Hermes runs and the one Hermes Desktop load
   files once by hand (README, "Upgrading from Coolify Cockpit 0.1.0").
 - Which server each app runs on. Every application, service and database in the snapshot carries
   the name of its server (taken from Coolify's own resource lists, so no extra request).
-- `coolify_overview server=app-1` answers "which apps run on app-1?" in one call: right after
+- `coolify_overview server=node-1` answers "which apps run on node-1?" in one call: right after
   NEEDS YOU comes the complete list of that server's resources, one line per project and
   environment. A name, a uuid or a part of a name that fits one server works; a part that fits
   several, or no server, names the servers and filters nothing. NEEDS YOU, the servers and the

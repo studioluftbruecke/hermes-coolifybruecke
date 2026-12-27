@@ -1,7 +1,7 @@
 ---
 name: coolifybruecke
 description: "Operate Coolify through Coolifybrücke: tools, debug order, safety."
-version: 0.3.2
+version: 0.3.3
 author: Studio Luftbrücke
 license: MIT
 metadata:
@@ -80,9 +80,9 @@ For "why did the last (staging) deploy fail?", at most three calls:
 2. `coolify_deployments` with that `deployment_uuid`: status, timing, server, commit and flags.
    The commit message and timing often explain the failure already (a rollback, a cancelled run).
 3. Logs last: `coolify_diagnose` with the same `deployment_uuid`. It fetches the build log only
-   when a token holds `read:sensitive`; otherwise it answers at once that the log must be pasted.
-   Then ask the user to paste the failed log (Coolify: the deployment's page, "Show debug logs")
-   and call `coolify_diagnose` with `log_text`.
+   when a token holds `read:sensitive`. When it cannot read the log, its `message` says why
+   (no such right, Coolify not reachable, a rejected token, no log yet) and what to do next. Pass
+   both on. Once the user pastes the log, call `coolify_diagnose` with `log_text`.
 
 Do not fetch history for every app or call `coolify_capabilities` first "to be safe"; the overview
 says when the setup cannot show something (its LIMITS section).

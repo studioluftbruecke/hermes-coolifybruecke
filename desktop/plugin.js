@@ -47,7 +47,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'coolifybruecke'
 // This half's version; equal to plugin.yaml's (a test checks). GET /setup names the Hermes half's.
-const VERSION = '0.3.2'
+const VERSION = '0.3.3'
 const PATH = '/coolifybruecke'
 const TAG = '[' + ID + ']'
 const SESSION_TITLE = 'Coolifybrücke'
@@ -2310,7 +2310,18 @@ function DiagnosisPanel({ deployment, pasteBox }) {
       : null,
     state.busy ? el(Loading, { rows: 3 }) : null,
     result && result.ok && result.diagnosis ? el(DiagnosisCard, { card: result.diagnosis, deployment }) : null,
-    result && result.paste_instead && deployment ? el(Note, { icon: 'lock' }, 'No configured token may read build logs (read:sensitive), so paste the log here. In Coolify: open the deployment, switch on "Show Debug Logs", copy the whole log.') : null,
+    result && result.paste_instead && deployment
+      ? el(
+          Note,
+          {
+            icon: result.error === 'logs_not_readable' ? 'lock' : 'warning',
+            action: el(Button, { onClick: () => run({ deployment_uuid: deployment.uuid }), size: 'xs', variant: 'secondary' }, 'Try again')
+          },
+          // A server half on another version may send no reason; its message is written for the agent.
+          plain(result.reason || 'The build log could not be read from Coolify (' + (result.error || 'no reason given') + ').') + ' ' +
+            plain(result.advice || 'Try again, or paste the log here. In Coolify: open the deployment, switch on "Show Debug Logs", copy the whole log.')
+        )
+      : null,
     state.error && !(result && result.paste_instead) ? el(QueryError, { error: state.error, what: 'Diagnosis' }) : null,
     askPaste && pasteBox !== false
       ? el(
